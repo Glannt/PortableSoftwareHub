@@ -10,20 +10,21 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 Set-Location $root
+$slugRe = '^[a-z0-9]+(-[a-z0-9]+){1,15}$'
 
 if ($Type -eq 'release') {
     if ($Slug -notmatch '^v\d+\.\d+\.\d+$') {
-        throw "release slug phải có dạng v<major>.<minor>.<patch>, nhận: $Slug"
+        throw "release slug must be v<major>.<minor>.<patch>, got: $Slug"
     }
     $base = 'dev'
 } elseif ($Type -eq 'hotfix') {
-    if ($Slug -notmatch '^[a-z0-9]+(-[a-z0-9]+){1,15}$') {
-        throw "slug chỉ dùng a-z0-9 và '-' (3-64 ký tự), nhận: $Slug"
+    if ($Slug -notmatch $slugRe) {
+        throw "slug must use a-z0-9 and '-' only (3-64 chars), got: $Slug"
     }
     $base = 'main'
 } else {
-    if ($Slug -notmatch '^[a-z0-9]+(-[a-z0-9]+){1,15}$') {
-        throw "slug chỉ dùng a-z0-9 và '-' (3-64 ký tự), nhận: $Slug"
+    if ($Slug -notmatch $slugRe) {
+        throw "slug must use a-z0-9 and '-' only (3-64 chars), got: $Slug"
     }
     $base = 'dev'
 }
@@ -34,8 +35,8 @@ git fetch origin --prune
 git switch $base
 git pull --ff-only origin $base
 if (git show-ref --verify --quiet "refs/heads/$branch") {
-    throw "Branch $branch đã tồn tại locally."
+    throw "Branch $branch already exists locally."
 }
 git switch -c $branch
 Write-Host "Created $branch from $base"
-Write-Host "Tiếp theo: commit (Conventional Commits) rồi 'git push -u origin $branch'"
+Write-Host "Next: commit with Conventional Commits, then 'git push -u origin $branch'"
