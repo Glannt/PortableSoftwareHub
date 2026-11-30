@@ -1,6 +1,6 @@
 ## Mô tả
 
-<!-- Tóm tắt thay đổi và lý do. Giữ tiếng Việt, thuật ngữ kỹ thuậtEnglish. -->
+<!-- Tóm tắt thay đổi và lý do. Giữ tiếng Việt, thuật ngữ kỹ thuật English. -->
 
 ## Loại thay đổi
 
