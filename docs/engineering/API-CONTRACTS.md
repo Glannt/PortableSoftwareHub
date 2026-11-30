@@ -65,7 +65,7 @@ Implementation dùng **snake_case** cho Tauri command name. Tên dotted trong de
 | `update_execute` | `request: UpdateExecuteRequest` | `UpdateJob` | Lifecycle |
 | `update_cancel` | `jobId: string` | `UpdateJob` | Lifecycle |
 
-`update_preview` **không gọi network và không thực thi**: chỉ trả argv cố định (`commandPreview`) và `blockers`. `update_prepare` bắt `consent=true` trong request; tải xuống staging + verify SHA-256/Authenticode. `update_execute` bắt `consent=true` lần hai, kiểm tra lại provider grant và adoption record active, rồi mới chạy installer. `provider_run_cli` (IPC công khai) từ chối `msiexec.exe`/`powershell.exe` — installer chỉ đi qua pipeline có consent.
+`update_preview` **không gọi network và không thực thi**: chỉ trả argv cố định (`commandPreview`) và `blockers`. `update_prepare` bắt `consent=true` trong request; tải xuống staging + verify SHA-256/Authenticode. `update_execute` bắt `consent=true` lần hai, kiểm tra lại provider grant và adoption record active, rồi mới chạy installer; `operation_id` được đăng ký vào `cli_flags`. `update_cancel` huỷ `queued/staging/verifying` hoặc bật cancel flag của installer đang `applying`. `provider_run_cli` (IPC công khai) từ chối `msiexec.exe`/`powershell.exe` — installer chỉ đi qua pipeline có consent.
 
 ### 2.2 Còn lại (M4–M7, chưa đăng ký command)
 

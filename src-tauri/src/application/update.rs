@@ -26,7 +26,10 @@ use serde_json::{json, Value};
 use sqlx::SqlitePool;
 use std::{
     path::Path,
-    sync::{atomic::AtomicBool, Arc},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
 };
 
 const MAX_DOWNLOAD_BYTES: usize = 512 * 1024 * 1024;
@@ -449,6 +452,7 @@ pub async fn execute_update(
     config: &ProviderConfig,
     request: UpdateExecuteRequest,
     cancel: &Arc<AtomicBool>,
+    operation_id: &str,
 ) -> AppResult<UpdateJobDto> {
     if !request.consent {
         audit(
@@ -563,7 +567,7 @@ pub async fn execute_update(
         "UPDATE update_jobs SET state = 'applying', operation_id = ?, updated_at = ? WHERE id = ? \
          AND state = 'verifying'",
     )
-    .bind(new_id())
+    .bind(operation_id)
     .bind(now_millis())
     .bind(&request.job_id)
     .execute(pool)
@@ -603,6 +607,12 @@ pub async fn execute_update(
             mark_failed(pool, &request.job_id, "E-UPD-005", &message).await?;
             return Err(AppError::Provider(message));
         }
+        Err(AppError::Cancelled) => {
+            // `update_cancel` đã bật flag; installer bị kill — ghi trạng thái cancelled,
+            // không ghi failed để tránh hiểu nhầm là lỗi xác thực/cài đặt.
+            mark_cancelled(pool, &request.job_id).await?;
+            return Err(AppError::Cancelled);
+        }
         Err(error) => {
             mark_failed(pool, &request.job_id, error.code(), &error.to_string()).await?;
             return Err(error);
@@ -635,8 +645,25 @@ async fn mark_failed(pool: &SqlitePool, job_id: &str, code: &str, message: &str)
     Ok(())
 }
 
-/// Huỷ job trước khi installer chạy; xoá file staging.
-pub async fn cancel_update(pool: &SqlitePool, job_id: &str) -> AppResult<UpdateJobDto> {
+async fn mark_cancelled(pool: &SqlitePool, job_id: &str) -> AppResult<()> {
+    sqlx::query(
+        "UPDATE update_jobs SET state = 'cancelled', finished_at = ?, updated_at = ? WHERE id = ?",
+    )
+    .bind(now_millis())
+    .bind(now_millis())
+    .bind(job_id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Huỷ job: bật cancel flag để kill installer đang chạy, rồi xoá file staging.
+/// Với job `applying` cần flag từ AppState — nếu thiếu thì từ chối để không để process chạy tiếp.
+pub async fn cancel_update(
+    pool: &SqlitePool,
+    job_id: &str,
+    cancel: Option<&Arc<AtomicBool>>,
+) -> AppResult<UpdateJobDto> {
     let row: Option<(String, Option<String>)> =
         sqlx::query_as("SELECT state, staging_path FROM update_jobs WHERE id = ?")
             .bind(job_id)
@@ -647,6 +674,23 @@ pub async fn cancel_update(pool: &SqlitePool, job_id: &str) -> AppResult<UpdateJ
             "Update job `{job_id}` không tồn tại."
         )));
     };
+    if state == "applying" {
+        let flag = cancel.ok_or_else(|| {
+            AppError::Validation("Không tìm thấy cancel flag của installer đang chạy.".into())
+        })?;
+        flag.store(true, Ordering::Relaxed);
+        mark_cancelled(pool, job_id).await?;
+        audit(
+            pool,
+            "update.cancelled",
+            job_id,
+            "cancel_applying",
+            "success",
+            json!({"signal": true}),
+        )
+        .await?;
+        return load_job(pool, job_id).await;
+    }
     if !matches!(state.as_str(), "queued" | "staging" | "verifying") {
         return Err(AppError::Validation(format!(
             "Không thể huỷ job ở trạng thái `{state}`."
@@ -657,14 +701,7 @@ pub async fn cancel_update(pool: &SqlitePool, job_id: &str) -> AppResult<UpdateJ
             let _ = tokio::fs::remove_dir_all(dir).await;
         }
     }
-    sqlx::query(
-        "UPDATE update_jobs SET state = 'cancelled', finished_at = ?, updated_at = ? WHERE id = ?",
-    )
-    .bind(now_millis())
-    .bind(now_millis())
-    .bind(job_id)
-    .execute(pool)
-    .await?;
+    mark_cancelled(pool, job_id).await?;
     audit(
         pool,
         "update.cancelled",
@@ -800,6 +837,7 @@ mod tests {
                 consent: true,
             },
             &Arc::new(AtomicBool::new(false)),
+            &new_id(),
         )
         .await;
         assert!(matches!(result, Err(AppError::Validation(_))));
@@ -869,5 +907,63 @@ mod tests {
             preview.command_preview,
             vec![r"C:\downloads\staging\setup.exe", "/S"]
         );
+    }
+
+    #[tokio::test]
+    async fn cancel_signals_running_installer_and_marks_job_cancelled() {
+        let pool = test_pool("cancel-applying.sqlite3").await;
+        let (installation_id, app_id) = seed_installation(&pool).await;
+        let job_id = new_id();
+        let now = now_millis();
+        sqlx::query(
+            "INSERT INTO update_jobs \
+             (id, installation_id, application_id, state, signature_status, operation_id, \
+              installer_kind, created_at, updated_at) \
+             VALUES (?, ?, ?, 'applying', 'verified', ?, 'nsis', ?, ?)",
+        )
+        .bind(&job_id)
+        .bind(&installation_id)
+        .bind(&app_id)
+        .bind(new_id())
+        .bind(now)
+        .bind(now)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let cancel = Arc::new(AtomicBool::new(false));
+        let job = cancel_update(&pool, &job_id, Some(&cancel)).await.unwrap();
+        assert_eq!(job.state, "cancelled");
+        assert!(cancel.load(Ordering::Relaxed));
+    }
+
+    #[tokio::test]
+    async fn cancel_applying_without_flag_is_rejected() {
+        let pool = test_pool("cancel-applying-no-flag.sqlite3").await;
+        let (installation_id, app_id) = seed_installation(&pool).await;
+        let job_id = new_id();
+        let now = now_millis();
+        sqlx::query(
+            "INSERT INTO update_jobs \
+             (id, installation_id, application_id, state, installer_kind, created_at, updated_at) \
+             VALUES (?, ?, ?, 'applying', 'nsis', ?, ?)",
+        )
+        .bind(&job_id)
+        .bind(&installation_id)
+        .bind(&app_id)
+        .bind(now)
+        .bind(now)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let result = cancel_update(&pool, &job_id, None).await;
+        assert!(matches!(result, Err(AppError::Validation(_))));
+        let state: (String,) = sqlx::query_as("SELECT state FROM update_jobs WHERE id = ?")
+            .bind(&job_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(state.0, "applying");
     }
 }

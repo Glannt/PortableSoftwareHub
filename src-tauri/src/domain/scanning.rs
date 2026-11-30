@@ -306,6 +306,16 @@ pub fn classify(value: f64, evidence: &ScanEvidence) -> Confidence {
     }
 }
 
+/// Nguồn inventory có identity đáng tin (registry/AppX/package manager/known dir).
+/// Khác với `pe_file`, các nguồn này không cần đủ 5 signal để đưa vào inventory.
+/// Việc tạo installation ở trạng thái `discovered` KHÔNG phải adopt — adopt vẫn cần consent riêng.
+pub fn is_authoritative_inventory_source(source: &str) -> bool {
+    matches!(
+        source,
+        "registry" | "appx" | "winget" | "scoop" | "known_dir"
+    )
+}
+
 pub fn build_finding(
     id: String,
     session_id: String,
@@ -314,13 +324,18 @@ pub fn build_finding(
     raw_path: Option<String>,
     evidence: ScanEvidence,
 ) -> Finding {
-    let value = score(&evidence);
-    let confidence = classify(value, &evidence);
-    let status = match confidence {
+    let mut value = score(&evidence);
+    let mut confidence = classify(value, &evidence);
+    let mut status = match confidence {
         Confidence::High => FindingStatus::Linked,
         Confidence::Medium => FindingStatus::NeedsReview,
         Confidence::Low | Confidence::Unknown => FindingStatus::Unresolved,
     };
+    if is_authoritative_inventory_source(source) && !raw_name.trim().is_empty() {
+        value = value.max(0.80);
+        confidence = Confidence::High;
+        status = FindingStatus::Linked;
+    }
     Finding {
         id,
         session_id,
@@ -376,11 +391,13 @@ pub fn deduplicate(findings: Vec<Finding>) -> Vec<Finding> {
             _ => None,
         };
 
+        // Identity mạnh vẫn không được gộp hai installation cùng app nhưng khác path (INV-01).
         let key4 = if finding.confidence == Confidence::High {
             Some(format!(
-                "i:{}|{}",
+                "i:{}|{}|{}",
                 normalize_name(&finding.raw_name),
-                normalize_name(finding.evidence.publisher.as_deref().unwrap_or_default())
+                normalize_name(finding.evidence.publisher.as_deref().unwrap_or_default()),
+                path
             ))
         } else {
             None
@@ -416,6 +433,19 @@ pub fn deduplicate(findings: Vec<Finding>) -> Vec<Finding> {
         result.push(finding);
     }
 
+    // Shortcut Start Menu trùng tên app đã có inventory authoritative → chỉ là bản
+    // chiếu của cùng một app; giữ lại sẽ làm Findings view nhiễu mà không thêm thông tin.
+    let linked_names: HashSet<String> = result
+        .iter()
+        .filter(|finding| finding.status == FindingStatus::Linked)
+        .map(|finding| normalize_name(&finding.raw_name))
+        .collect();
+    result.retain(|finding| {
+        !(finding.source == "start_menu"
+            && finding.status == FindingStatus::Unresolved
+            && linked_names.contains(&normalize_name(&finding.raw_name)))
+    });
+
     result
 }
 
@@ -433,10 +463,11 @@ mod tests {
     }
 
     fn finding(id: &str, name: &str, path: Option<&str>, evidence: ScanEvidence) -> Finding {
+        let source = evidence.source.clone();
         build_finding(
             id.into(),
             "session".into(),
-            "registry",
+            &source,
             name.into(),
             path.map(str::to_string),
             evidence,
@@ -515,7 +546,9 @@ mod tests {
 
     #[test]
     fn dedup_medium_collision_becomes_needs_review() {
-        let e = evidence(true, false);
+        // pe_file không phải nguồn inventory authoritative → giữ Medium để test collision.
+        let mut e = evidence(true, false);
+        e.source = "pe_file".into();
         let first = finding("f1", "Unknown Tool", Some("C:\\Apps\\A"), e.clone());
         let second = finding("f2", "Unknown Tool", Some("C:\\Apps\\A"), e);
         let result = deduplicate(vec![first, second]);
@@ -527,6 +560,7 @@ mod tests {
     #[test]
     fn low_confidence_stays_unresolved() {
         let e = ScanEvidence {
+            source: "pe_file".into(),
             shortcut_match: true,
             ..ScanEvidence::default()
         };
@@ -534,5 +568,59 @@ mod tests {
         assert_eq!(f.confidence, Confidence::Low);
         let result = deduplicate(vec![f]);
         assert_eq!(result[0].status, FindingStatus::Unresolved);
+    }
+
+    #[test]
+    fn duplicate_start_menu_shortcut_of_linked_app_is_suppressed() {
+        let registry = finding(
+            "f1",
+            "Discord",
+            Some(r"C:\Program Files\Discord"),
+            ScanEvidence {
+                source: "registry".into(),
+                product_name: Some("Discord".into()),
+                ..ScanEvidence::default()
+            },
+        );
+        let shortcut = finding(
+            "f2",
+            "Discord",
+            Some(r"C:\Start Menu\Discord.lnk"),
+            ScanEvidence {
+                source: "start_menu".into(),
+                shortcut_match: true,
+                ..ScanEvidence::default()
+            },
+        );
+        assert_eq!(shortcut.status, FindingStatus::Unresolved);
+        let result = deduplicate(vec![registry, shortcut]);
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0].source, "registry");
+    }
+
+    #[test]
+    fn authoritative_inventory_source_is_linked_without_full_signal() {
+        let e = ScanEvidence {
+            source: "registry".into(),
+            product_name: Some("Discord".into()),
+            version: Some("1.0.0".into()),
+            ..ScanEvidence::default()
+        };
+        let f = finding("f1", "Discord", Some("C:\\Apps\\Discord"), e);
+        assert_eq!(f.status, FindingStatus::Linked);
+        assert_eq!(f.confidence, Confidence::High);
+
+        let start_menu = build_finding(
+            "f2".into(),
+            "session".into(),
+            "start_menu",
+            "Discord".into(),
+            Some("C:\\Start Menu\\Discord.lnk".into()),
+            ScanEvidence {
+                shortcut_match: true,
+                ..ScanEvidence::default()
+            },
+        );
+        assert_eq!(start_menu.status, FindingStatus::Unresolved);
     }
 }

@@ -38,6 +38,19 @@ watch(
   { immediate: true },
 );
 
+// Preview chỉ đọc local/cache — không tải, không thực thi — nên tự chạy khi chọn app.
+watch(
+  [selectedId, installerKind],
+  async () => {
+    preview.value = null;
+    prepareConsent.value = false;
+    executeConsent.value = false;
+    if (!selectedId.value) return;
+    preview.value = await store.previewUpdate(selectedId.value, installerKind.value);
+  },
+  { immediate: true },
+);
+
 async function runPreview(): Promise<void> {
   if (!selectedId.value) return;
   prepareConsent.value = false;
@@ -89,7 +102,6 @@ async function runCancel(): Promise<void> {
           <select
             v-model="selectedId"
             class="w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            @change="preview = null"
           >
             <option value="" disabled>Chọn một installation…</option>
             <option v-for="item in store.installations" :key="item.id" :value="item.id">
@@ -102,7 +114,6 @@ async function runCancel(): Promise<void> {
           <select
             v-model="installerKind"
             class="w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            @change="preview = null"
           >
             <option value="msi">MSI — msiexec /qn</option>
             <option value="inno">Inno Setup — /VERYSILENT /NORESTART</option>
@@ -193,7 +204,7 @@ async function runCancel(): Promise<void> {
             <Play class="h-4 w-4" aria-hidden="true" /> Chạy silent install
           </Button>
           <Button
-            v-if="['queued', 'staging', 'verifying'].includes(job.state)"
+            v-if="['queued', 'staging', 'verifying', 'applying'].includes(job.state)"
             variant="outline"
             @click="runCancel"
           >

@@ -305,7 +305,7 @@ fn install_type_for(finding: &Finding) -> &'static str {
 }
 
 /// EXE phụ trợ không phải app chính — không đưa lên inventory.
-const SECONDARY_EXE_TOKENS: [&str; 9] = [
+const SECONDARY_EXE_TOKENS: [&str; 21] = [
     "uninstall",
     "unins",
     "updater",
@@ -315,6 +315,33 @@ const SECONDARY_EXE_TOKENS: [&str; 9] = [
     "repair",
     "cleanup",
     "elevate",
+    "server",
+    "tunnel",
+    "clink",
+    "copilot",
+    "odoo",
+    "cef",
+    "shim",
+    "uac",
+    "service",
+    "daemon",
+    "remote",
+    "loader",
+];
+
+/// Các EXE nằm ngay trong thư mục internal (bin/jbr/resources/…) là thành phần
+/// của app, không phải app độc lập — tránh 30 finding mà chỉ vài app thật.
+const INTERNAL_FOLDER_TOKENS: [&str; 10] = [
+    "bin",
+    "jbr",
+    "resources",
+    "extensions",
+    "extras",
+    "data",
+    "locales",
+    "runtime",
+    "plugins",
+    "_",
 ];
 
 fn is_secondary_exe(path: &Path) -> bool {
@@ -326,6 +353,13 @@ fn is_secondary_exe(path: &Path) -> bool {
     SECONDARY_EXE_TOKENS
         .iter()
         .any(|token| stem.contains(token))
+}
+
+fn is_internal_exe_folder(path: &Path) -> bool {
+    path.parent()
+        .and_then(Path::file_name)
+        .and_then(|value| value.to_str())
+        .is_some_and(|name| INTERNAL_FOLDER_TOKENS.contains(&name.to_ascii_lowercase().as_str()))
 }
 
 fn primary_score(path: &Path, folder_name: &str, raw: &RawFinding) -> (i64, String) {
@@ -368,7 +402,11 @@ fn consolidate_pe_findings(raw: Vec<RawFinding>) -> Vec<RawFinding> {
     for finding in raw {
         if finding.source == "pe_file" {
             if let Some(path) = finding.path.as_deref() {
-                let folder = Path::new(path)
+                let exe = Path::new(path);
+                if is_secondary_exe(exe) || is_internal_exe_folder(exe) {
+                    continue;
+                }
+                let folder = exe
                     .parent()
                     .map(|value| value.to_string_lossy().into_owned())
                     .unwrap_or_default();
@@ -434,6 +472,56 @@ fn confidence_band(finding: &Finding) -> &'static str {
             "low"
         }
     }
+}
+
+/// Confidence của riêng version — không phải confidence của identity nguồn.
+/// Registry/AppX/package manager có version từ metadata → high; PE/Start Menu → medium.
+fn version_confidence_band(finding: &Finding) -> &'static str {
+    if finding
+        .evidence
+        .version
+        .as_deref()
+        .is_none_or(|value| value.trim().is_empty())
+    {
+        return "unknown";
+    }
+    if crate::domain::scanning::is_authoritative_inventory_source(&finding.source) {
+        "high"
+    } else {
+        "medium"
+    }
+}
+
+/// AppX/Start Menu thường không có InstallLocation. Vẫn giữ finding và tạo installation
+/// với identity path (`appx://<PackageFamilyName>`) thay vì bỏ qua toàn bộ finding.
+fn inventory_path(finding: &Finding) -> Option<String> {
+    if let Some(path) = finding
+        .raw_path
+        .as_deref()
+        .filter(|value| !value.trim().is_empty())
+    {
+        return Some(path.to_string());
+    }
+    if let Some(folder) = finding
+        .evidence
+        .app_folder
+        .as_deref()
+        .filter(|value| !value.trim().is_empty())
+    {
+        return Some(folder.to_string());
+    }
+    let package = finding
+        .evidence
+        .package_id
+        .as_deref()
+        .filter(|value| !value.trim().is_empty())?;
+    let provider = finding
+        .evidence
+        .provider_id
+        .as_deref()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or(finding.source.as_str());
+    Some(format!("{provider}://{package}"))
 }
 
 async fn ensure_package_source(
@@ -699,11 +787,7 @@ async fn reconcile(
         drive_entries.push((finding.raw_path.clone(), 0));
 
         if finding.status == crate::domain::scanning::FindingStatus::Linked {
-            let path = match finding
-                .raw_path
-                .clone()
-                .filter(|value| !value.trim().is_empty())
-            {
+            let path = match inventory_path(&finding) {
                 Some(path) => path,
                 None => {
                     finding.status = crate::domain::scanning::FindingStatus::Unresolved;
@@ -743,7 +827,7 @@ async fn reconcile(
                     finding.evidence.executable.as_deref(),
                     install_type_for(&finding),
                     finding.evidence.version.as_deref(),
-                    confidence_band(&finding),
+                    version_confidence_band(&finding),
                     finding.evidence.provider_id.as_deref(),
                     finding.evidence.package_id.as_deref(),
                     finding.evidence.portable_marker,
@@ -1455,6 +1539,35 @@ mod tests {
         )));
     }
 
+    #[test]
+    fn pe_helper_exes_inside_internal_folders_are_dropped() {
+        let make = |path: &str| RawFinding {
+            source: "pe_file",
+            name: Path::new(path)
+                .file_stem()
+                .and_then(|value| value.to_str())
+                .unwrap_or_default()
+                .to_string(),
+            path: Some(path.to_string()),
+            evidence: ScanEvidence::default(),
+            install_type: "unknown",
+        };
+        let findings = vec![
+            make(r"D:\Dev\IDEs\JetBrains\IntelliJ\bin\remote-dev-server.exe"),
+            make(r"D:\Dev\IDEs\JetBrains\IntelliJ\jbr\bin\cef_server.exe"),
+            make(r"D:\Dev\IDEs\VSCode\data\extensions\odoo\odoo_ls_server.exe"),
+            make(r"D:\Dev\IDEs\Antigravity\_\clink_x86.exe"),
+            make(r"D:\Dev\IDEs\HandBrake\HandBrake.exe"),
+        ];
+
+        let consolidated = consolidate_pe_findings(findings);
+        assert_eq!(consolidated.len(), 1);
+        assert_eq!(
+            consolidated[0].path.as_deref(),
+            Some(r"D:\Dev\IDEs\HandBrake")
+        );
+    }
+
     #[tokio::test]
     async fn rescan_moves_legacy_exe_path_to_app_folder_without_duplicate() {
         let dir = tempfile::tempdir().unwrap();
@@ -1651,9 +1764,15 @@ mod tests {
         };
         let planned = plan_scan(&pool, request).await.unwrap();
         let cancel = Arc::new(AtomicBool::new(false));
-        run_scan(&pool, ScanConfig::default(), planned.clone(), cancel, None)
-            .await
-            .unwrap();
+        run_scan(
+            &pool,
+            ScanConfig::default(),
+            planned.clone(),
+            cancel.clone(),
+            None,
+        )
+        .await
+        .unwrap();
 
         let count: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM installations")
             .fetch_one(&pool)
@@ -1663,7 +1782,12 @@ mod tests {
             .fetch_one(&pool)
             .await
             .unwrap();
-        assert_eq!(count.0, app_count.0);
+        // Registry/AppX là nguồn authoritative: phải populate inventory ngay lần mở app.
+        assert!(app_count.0 > 0, "quick scan phải tạo application");
+        assert!(
+            count.0 >= app_count.0,
+            "mỗi application có ít nhất 1 installation"
+        );
 
         // Chạy lại cùng session mode quick: inventory phải idempotent theo identity.
         let report = get_report(&pool, &planned.session_id).await.unwrap();
@@ -1672,6 +1796,136 @@ mod tests {
             report.findings,
             report.per_drive.iter().map(|d| d.findings).sum::<i64>()
         );
+
+        let again = plan_scan(
+            &pool,
+            StartScanRequest {
+                mode: ScanMode::Quick,
+                targets: vec![],
+                max_depth: None,
+                exclusions: None,
+            },
+        )
+        .await
+        .unwrap();
+        run_scan(&pool, ScanConfig::default(), again, cancel, None)
+            .await
+            .unwrap();
+        let count_after: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM installations")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            count_after.0, count.0,
+            "quick scan lặp lại không tạo duplicate"
+        );
+    }
+
+    #[tokio::test]
+    async fn pathless_appx_finding_creates_installation_with_identity_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = crate::infrastructure::database::init_pool(&dir.path().join("appx.sqlite3"))
+            .await
+            .unwrap();
+        let planned = plan_scan(
+            &pool,
+            StartScanRequest {
+                mode: ScanMode::Quick,
+                targets: vec![],
+                max_depth: None,
+                exclusions: None,
+            },
+        )
+        .await
+        .unwrap();
+        let finding = build_finding(
+            new_id(),
+            planned.session_id.clone(),
+            "appx",
+            "Discord".into(),
+            None,
+            ScanEvidence {
+                source: "appx".into(),
+                product_name: Some("Discord".into()),
+                package_id: Some("13984F0A.Discord".into()),
+                version: Some("1.0.0".into()),
+                package_id_match: true,
+                ..ScanEvidence::default()
+            },
+        );
+        reconcile(
+            &pool,
+            &planned.session_id,
+            deduplicate(vec![finding]),
+            &[],
+            serde_json::json!({}),
+            &FileStats::default(),
+            "completed",
+        )
+        .await
+        .unwrap();
+
+        let row: Option<(String, String, String)> = sqlx::query_as(
+            "SELECT install_path, install_type, version_confidence FROM installations",
+        )
+        .fetch_optional(&pool)
+        .await
+        .unwrap();
+        let (path, install_type, version_confidence) = row.expect("appx phải có installation");
+        assert_eq!(path, "appx://13984F0A.Discord");
+        assert_eq!(install_type, "msix");
+        assert_eq!(version_confidence, "high");
+    }
+
+    #[tokio::test]
+    async fn registry_finding_without_version_has_unknown_version_confidence() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = crate::infrastructure::database::init_pool(&dir.path().join("registry.sqlite3"))
+            .await
+            .unwrap();
+        let planned = plan_scan(
+            &pool,
+            StartScanRequest {
+                mode: ScanMode::Quick,
+                targets: vec![],
+                max_depth: None,
+                exclusions: None,
+            },
+        )
+        .await
+        .unwrap();
+        let finding = build_finding(
+            new_id(),
+            planned.session_id.clone(),
+            "registry",
+            "Bruno".into(),
+            Some(r"C:\Program Files\Bruno".into()),
+            ScanEvidence {
+                source: "registry".into(),
+                product_name: Some("Bruno".into()),
+                publisher: Some("Bruno".into()),
+                ..ScanEvidence::default()
+            },
+        );
+        assert_eq!(finding.status.as_str(), "linked");
+        reconcile(
+            &pool,
+            &planned.session_id,
+            deduplicate(vec![finding]),
+            &[],
+            serde_json::json!({}),
+            &FileStats::default(),
+            "completed",
+        )
+        .await
+        .unwrap();
+
+        let version_confidence: Option<(String,)> =
+            sqlx::query_as("SELECT version_confidence FROM installations")
+                .fetch_optional(&pool)
+                .await
+                .unwrap();
+        assert_eq!(version_confidence.unwrap().0, "unknown");
     }
 
     #[tokio::test]

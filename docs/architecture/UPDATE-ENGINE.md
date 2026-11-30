@@ -97,7 +97,7 @@ So sánh version dùng normalized version (semver khi có thể); prerelease b�
 - `update_preview`: đọc release cache + URL do user nhập, trả `commandPreview` cố định và `blockers`. Không network, không thực thi.
 - `update_prepare`: `consent=true` → tải tối đa 512 MiB vào `Downloads/staging/<jobId>` (timeout 120s) → SHA-256 → `Get-AuthenticodeSignature` qua CLI boundary. Sai hash hoặc chữ ký không `Valid` → `failed`, xoá staging, giữ bản cũ.
 - `update_execute`: consent lần hai + provider grant còn hiệu lực + adoption record `active` có capability `update` → CAS `verifying → applying` → argv cố định (`msiexec /i … /qn /norestart`, `/VERYSILENT /NORESTART /SP-`, `/S`) → `completed`/`failed`. Không elevation, timeout/cancel/audit đầy đủ.
-- `update_cancel`: chỉ huỷ khi `queued/staging/verifying`, xoá staging.
+- `update_cancel`: huỷ `queued/staging/verifying` (xoá staging) hoặc `applying` (bật cancel flag đã đăng ký theo `jobId`, kill installer, ghi `cancelled`). `operation_id` của lệnh cũng được đăng ký trong `cli_flags` để `provider_cancel_cli` huỷ được cùng process; thiếu flag thì từ chối huỷ `applying`.
 - `0008_update_pipeline.sql` lưu `consent_at`, `expected_sha256`, `actual_sha256`, `signature_status`, `staging_path`, `command_preview_json`, `operation_id`, `provider_id`, `installer_kind` trên `update_jobs`.
 - `provider_run_cli` từ chối `msiexec.exe`/`powershell.exe` để không bypass pipeline bằng IPC công khai.
 

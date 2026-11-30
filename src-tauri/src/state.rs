@@ -19,6 +19,9 @@ pub struct AppState {
     pub scan_flags: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
     /// Flag huỷ của các lệnh CLI đang chạy, keyed by operation id.
     pub cli_flags: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
+    /// Flag huỷ của installer đang chạy, keyed by update job id.
+    /// `update_cancel` bật flag này để `execute_update` kill process trong `applying`.
+    pub update_flags: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
 }
 
 impl AppState {
@@ -35,6 +38,7 @@ impl AppState {
             db_path,
             scan_flags: Arc::new(Mutex::new(HashMap::new())),
             cli_flags: Arc::new(Mutex::new(HashMap::new())),
+            update_flags: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 }

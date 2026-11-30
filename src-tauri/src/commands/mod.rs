@@ -391,10 +391,40 @@ pub async fn update_execute(
     request: UpdateExecuteRequest,
 ) -> CommandResult<UpdateJobDto> {
     let config = state.config.read().await.provider.clone();
+    let job_id = request.job_id.clone();
+    let operation_id = crate::domain::ids::new_id();
     let cancel = Arc::new(AtomicBool::new(false));
-    update::execute_update(&state.pool, &config, request, &cancel)
-        .await
-        .map_err(Into::into)
+    {
+        let mut update_flags = state
+            .update_flags
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        update_flags.insert(job_id.clone(), cancel.clone());
+    }
+    {
+        let mut cli_flags = state
+            .cli_flags
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        cli_flags.insert(operation_id.clone(), cancel.clone());
+    }
+    let result =
+        update::execute_update(&state.pool, &config, request, &cancel, &operation_id).await;
+    {
+        let mut update_flags = state
+            .update_flags
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        update_flags.remove(&job_id);
+    }
+    {
+        let mut cli_flags = state
+            .cli_flags
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        cli_flags.remove(&operation_id);
+    }
+    result.map_err(Into::into)
 }
 
 #[tauri::command]
@@ -402,7 +432,13 @@ pub async fn update_cancel(
     state: State<'_, AppState>,
     job_id: String,
 ) -> CommandResult<UpdateJobDto> {
-    update::cancel_update(&state.pool, &job_id)
+    let cancel = state
+        .update_flags
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(&job_id)
+        .cloned();
+    update::cancel_update(&state.pool, &job_id, cancel.as_ref())
         .await
         .map_err(Into::into)
 }

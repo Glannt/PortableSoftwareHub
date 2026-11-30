@@ -51,6 +51,29 @@ fn add_error(errors: &mut BTreeMap<String, i64>, source: &str) {
     *errors.entry(source.to_string()).or_default() += 1;
 }
 
+/// Uninstall registry có hàng trăm component runtime (Microsoft.NET/ASP.NET/Maui…)
+/// chỉ có `MsiExec.exe /X{GUID}` và không có InstallLocation — không phải app độc lập.
+fn is_pathless_msi_component(uninstall: Option<&str>) -> bool {
+    let Some(value) = uninstall else {
+        return false;
+    };
+    let lower = value.trim().to_ascii_lowercase();
+    lower.starts_with("msiexec") && lower.contains("/x")
+}
+
+fn directory_has_executable(path: &Path) -> bool {
+    fs::read_dir(path).is_ok_and(|entries| {
+        entries.flatten().any(|child| {
+            child.file_type().is_ok_and(|kind| kind.is_file())
+                && child
+                    .path()
+                    .extension()
+                    .and_then(|value| value.to_str())
+                    .is_some_and(|value| value.eq_ignore_ascii_case("exe"))
+        })
+    })
+}
+
 fn uninstall_registry(errors: &mut BTreeMap<String, i64>) -> Vec<RawFinding> {
     let locations = [
         (
@@ -85,6 +108,16 @@ fn uninstall_registry(errors: &mut BTreeMap<String, i64>) -> Vec<RawFinding> {
             let version = optional_string(&subkey, "DisplayVersion");
             let install_path = optional_string(&subkey, "InstallLocation");
             let uninstall_string = optional_string(&subkey, "UninstallString");
+            let system_component = subkey
+                .get_value::<u32, _>("SystemComponent")
+                .unwrap_or_default()
+                == 1;
+            if system_component
+                || (install_path.is_none()
+                    && is_pathless_msi_component(uninstall_string.as_deref()))
+            {
+                continue;
+            }
 
             let mut evidence = ScanEvidence {
                 source: "registry".into(),
@@ -319,12 +352,18 @@ fn known_directories(errors: &mut BTreeMap<String, i64>) -> Vec<RawFinding> {
     ];
     let mut findings = Vec::new();
     for root in candidates {
+        let is_user_programs = root == home.join("AppData\\Local\\Programs");
         let Ok(entries) = fs::read_dir(&root) else {
             add_error(errors, "known_dir");
             continue;
         };
         for entry in entries.flatten() {
             if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                continue;
+            }
+            // Thư mục vendor (VD `C:\Program Files\AMD`) không phải app — chỉ nhận
+            // folder có EXE ngay bên trong làm app root.
+            if !directory_has_executable(&entry.path()) {
                 continue;
             }
             let name = entry.file_name().to_string_lossy().into_owned();
@@ -338,7 +377,11 @@ fn known_directories(errors: &mut BTreeMap<String, i64>) -> Vec<RawFinding> {
                     signature_or_path_match: true,
                     ..ScanEvidence::default()
                 },
-                install_type: "portable",
+                install_type: if is_user_programs {
+                    "portable"
+                } else {
+                    "installer"
+                },
             });
         }
     }
@@ -535,6 +578,35 @@ pub fn collect_deep(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pathless_msi_components_are_filtered_but_real_apps_are_not() {
+        assert!(is_pathless_msi_component(Some(
+            r"MsiExec.exe /X{00BBCD50-F18B-4DE9-8C64-58DC18C2EFA8}"
+        )));
+        assert!(is_pathless_msi_component(Some(
+            " msiexec.exe /x {GUID} /qn "
+        )));
+        assert!(!is_pathless_msi_component(Some(
+            r"C:\Program Files\Bruno\uninstall.exe"
+        )));
+        assert!(!is_pathless_msi_component(None));
+    }
+
+    #[test]
+    fn known_dir_requires_exe_at_app_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let vendor = dir.path().join("Vendor");
+        let app = dir.path().join("Bruno");
+        fs::create_dir_all(vendor.join("Bruno")).unwrap();
+        fs::create_dir_all(&app).unwrap();
+        fs::write(app.join("readme.txt"), b"doc").unwrap();
+
+        assert!(!directory_has_executable(&vendor));
+        assert!(!directory_has_executable(&app));
+        fs::write(app.join("Bruno.EXE"), b"not a pe").unwrap();
+        assert!(directory_has_executable(&app));
+    }
 
     #[test]
     fn exclusions_skip_nested_project_dirs_not_whole_drive() {

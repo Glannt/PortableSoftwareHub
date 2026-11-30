@@ -69,7 +69,16 @@ Bands:
 | Medium | 0.45 – 0.79 | Đề xuất user xác nhận; nếu conflict → `needs_review` |
 | Low | < 0.45 | Unknown Applications; **không tự Adopt** (INV-02) |
 
-Không được tự động Adopt chỉ vì tên trùng catalog (AC-11). User có thể sửa mapping → ghi `application_identifiers` mới + audit.
+**Tách identity nguồn khỏi confidence version:** finding từ `registry`/`appx`/`winget`/`scoop`/`known_dir`
+có identity + path rõ được đánh `Linked` ngay (confidence ≥ 0.80) dù chỉ đạt 0.25–0.35 signal scoring.
+Đây là nguồn inventory authoritative của OS, không phải suy luận PE. `start_menu` và `pe_file` vẫn đi
+theo band scoring. `version_confidence` trên `installations` riêng: `unknown` nếu không có version —
+không gắn nhầm "confidence thấp" vào identity đã chắc chắn.
+
+Không được tự động Adopt chỉ vì tên trùng catalog (AC-11). Việc tạo installation ở trạng thái
+`discovered` **không phải Adopt** — adopt vẫn cần consent + grant riêng. User có thể sửa mapping →
+ghi `application_identifiers` mới + audit. Trường hợp AppX/Start Menu không có `InstallLocation` thì
+dùng identity path `<provider>://<packageId>` thay vì bỏ finding.
 
 ## 6. Reconciliation & dedup
 
@@ -78,13 +87,20 @@ Thứ tự ưu tiên khóa (dừng ở khóa đầu trùng):
 1. `(provider_id, package_id, normalized_install_path)` — mạnh nhất.
 2. `(application_id, normalized_install_path)` — INV-01 cho phép nhiều path cho cùng app.
 3. Executable identity: path + PE `OriginalFilename` + file size + signature thumbprint.
-4. `application_identifier` có confidence high.
+4. `(normalized_name, publisher, normalized_install_path)` cho identity confidence high — INV-01:
+   cùng app nhưng khác path vẫn là hai installation, không được gộp.
 5. Trùng medium → tạo finding `needs_review`, không ghi đè bản cũ.
 6. Low → giữ `unresolved`.
 
 Sau dedup:
 
 - Link finding → installation/application; cập nhật `last_scanned_at`, version + confidence.
+- `pe_file` được gom theo **app root**, bỏ EXE phụ trợ (`uninstall`, `updater`, `crashpad`, `server`,
+  `tunnel`, `cef`, `clink`, `copilot`, `odoo`, …) và EXE trong thư mục internal (`bin/`, `jbr/bin/`,
+  `data/extensions/`, `resources/extras/`, `_/`, …) — tránh hàng chục finding cho một app.
+- Registry component (`SystemComponent=1`, `MsiExec.exe /X{GUID}` không có `InstallLocation`) và folder
+  vendor `known_dir` không có EXE ở root bị bỏ ngay từ source; shortcut Start Menu trùng tên app đã
+  `Linked` bị suppressed — giữ Findings gọn mà không mất installation.
 - **Không làm mất inventory cũ** nếu scan fail giữa chừng: mọi ghi DB nằm trong transaction; checkpoint riêng (INV-18).
 - Sinh `scan_report`: files_seen, findings_count, error_summary_json, per-drive status.
 
