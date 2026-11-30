@@ -1,0 +1,84 @@
+# Storage Architecture
+
+## 1. Cấu trúc mặc định
+
+```
+D:\PortableHub\
+├── Apps\
+│   ├── VSCode\
+│   │   ├── versions\
+│   │   │   └── 1.95.0\
+│   │   └── current\            # junction tới versions\<version>
+│   ├── DBX\
+│   └── Bruno\
+├── Downloads\
+│   ├── staging\                # theo jobId, xóa sau verify
+│   └── completed\
+├── Cache\
+│   ├── metadata\               # response provider, có timestamp
+│   ├── packages\
+│   └── icons\
+├── Backups\
+│   ├── VSCode\
+│   ├── DBX\
+│   └── Bruno\
+├── Repository\
+│   └── manifests\              # custom repository, HTTPS-only khi sync
+└── Logs\
+```
+
+Root được cấu hình qua `config.toml` / `storage_locations`, không hardcode. Installer dùng `%APPDATA%`; portable build dùng thư mục kế bên exe.
+
+## 2. Managed vs Adopted
+
+| Trường hợp | Hành vi |
+|---|---|
+| App do Hub cài (managed) | Dùng cấu trúc `Apps\<App>\versions\<v>` + `current`; Hub toàn quyền theo capability |
+| App được Adopt từ bên ngoài | **Giữ nguyên đường dẫn gốc**; không move; backup theo adapter; update chỉ khi có strategy an toàn |
+| App external/unmanaged | Chỉ inventory; không ghi vào thư mục cài |
+
+`current` là junctionWindows tới `versions\<version>`; scanner phải xử lý junction theo policy chống vòng lặp (xem `SCANNER-ARCHITECTURE.md` §3).
+
+## 3. Path safety
+
+- Mọi path từ manifest/user phải được canonicalize + kiểm tra nằm trong root được phép; chặn `..`, absolute path lạ, UNC không tin cậy.
+- Tên thư mục app/package được slugify; không dùng raw name từ remote làm path.
+- Download → staging → verify → chỉ sau đó mới cập nhật `current`.
+- Không xóa thư mục đang được update job tham chiếu (INV-08).
+
+## 4. Backup policy per installation
+
+Ví dụ (tham khảo, phải cấu hình được):
+
+| Application | Retention | Backup mode |
+|---|---|---|
+| VS Code | 3 versions | App + settings policy |
+| DBX | 2 versions | App config + supported backup |
+| Bruno | 3 versions | App config + supported backup |
+| Docker Desktop | Custom | Installer/provider-specific |
+
+- Mặc định O07: giữ 2 phiên bản nếu strategy hỗ trợ.
+- **Không** copy nguyên application directory và gọi đó là backup đầy đủ: AppData, Registry, services, database riêng cần adapter xác định phạm vi (INV-09).
+- Nếu không xác định được user data location → `BackupMode.config_only` hoặc `none`, hiển thị rõ cho user.
+
+## 5. Storage migration (P1, EP22)
+
+```
+1. preview: old root, new root, danh sách app/backup sẽ di chuyển
+2. validate: đủ dung lượng, path hợp lệ, không trùng thư mục đang dùng
+3. copy (giữ nguồn) → verify checksum/count → update storage_locations
+4. switch config → dọn nguồn sau khi user xác nhận
+```
+
+Không xóa nguồn trước khi verify; không di chuyển app adopted bên ngoài root.
+
+## 6. Import/Export (P1, EP21)
+
+- **Environment Profile**: `schemaVersion`, `profileName`, `applications[{applicationId, providerId, packageId, versionPolicy}]`.
+- **Configuration Backup**: preferences, repositories, storage settings, scan exclusions, backup policies, usage preferences.
+- Không export API token/credential/password/secret plaintext (INV-15).
+- Import: validate schema → preview (missing/conflict apps) → xác nhận → áp dụng config; **không tự cài đặt** (INV-14).
+
+## 7. Acceptance mapping
+
+AC-09 (storage roots configurable), AC-15 (backup policy), AC-16 (export/import). Xem [`../qa/ACCEPTANCE-CRITERIA.md`](../qa/ACCEPTANCE-CRITERIA.md).

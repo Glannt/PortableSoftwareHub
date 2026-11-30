@@ -1,0 +1,73 @@
+# Error Catalog
+
+## 1. Format
+
+Mọi lỗi qua IPC có `code`, `message`, `retryable`, `details?`. Code dạng `E-<DOMAIN>-<NNN>`. Không trả raw OS error/secret cho UI.
+
+## 2. Scanner
+
+| Code | Message (gợi ý) | Retryable | Recovery |
+|---|---|---|---|
+| `E-SCAN-001` | Không truy cập được đường dẫn | Có | Classify `AccessDenied`, ghi `error_summary_json`, tiếp tục đường khác |
+| `E-SCAN-002` | File đang bị khóa | Có | `FileLocked`, bỏ qua finding, thử lại ở incremental |
+| `E-SCAN-003` | Đường dẫn không tồn tại | Không | `FileNotFound`, cập nhật checkpoint |
+| `E-SCAN-004` | Định dạng file không hỗ trợ | Không | `Unsupported`, không đọc tiếp |
+| `E-SCAN-005` | Scan đã bị hủy | Không | Giữ checkpoint, không ghi đè inventory |
+| `E-SCAN-006` | Checkpoint không còn hợp lệ | Có | Bắt đầu lại stage, cảnh báo exclusions thay đổi |
+
+## 3. Adoption & inventory
+
+| Code | Message | Retryable | Recovery |
+|---|---|---|---|
+| `E-ADP-001` | Confidence thấp, không thể Adopt | Không | Hiển thị Unknown, cho user sửa mapping |
+| `E-ADP-002` | Finding đang xung đột | Có | `needs_review`, user xác nhận |
+| `E-ADP-003` | Capability không được provider hỗ trợ | Không | Ẩn action, cập nhật preview |
+| `E-ADP-004` | Chưa có xác nhận người dùng | Không | Quay lại wizard consent; UI chặn trước IPC, backend vẫn audit `adoption.consent.denied` |
+| `E-NF-001` | Installation/adoption record không tồn tại | Không | Refresh inventory (NotFound dùng chung) |
+| `E-VAL-001` | Adoption đang active hoặc state không hợp lệ | Không | Revoke trước khi adopt lại; reload record |
+
+## 4. Provider & CLI
+
+| Code | Message | Retryable | Recovery |
+|---|---|---|---|
+| `E-PROV-001` | Provider không phản hồi | Có | Timeout policy + retry backoff, event `provider://error` |
+| `E-PROV-002` | API provider thay đổi | Không | Degrade capability, log adapter_version |
+| `E-PROV-003` | Manifest sai schema | Không | Reject package/repository, không apply một phần |
+| `E-PROV-004` | Trust policy từ chối capability | Không | Yêu cầu provider đạt trust tối thiểu; audit denied |
+| `E-PROC-001` | Lệnh nằm ngoài allowlist | Không | Deny + audit, không thực thi |
+| `E-PROC-002` | Lệnh vượt quá thời gian chờ | Có | Cancel child process, `failed`, capture log có giới hạn |
+| `E-PROC-003` | Yêu cầu quyền Administrator | Không | Confirm riêng; nếu từ chối → hủy operation |
+| `E-PROC-004` | Executable bị từ chối bởi chính sách bảo mật | Không | Deny + audit |
+
+## 5. Update & backup
+
+| Code | Message | Retryable | Recovery |
+|---|---|---|---|
+| `E-UPD-001` | Không có strategy an toàn | Không | `unsupported`/`manual`, mở release page |
+| `E-UPD-002` | Trạng thái job bị thay đổi đồng thời | Có | compare-and-set thất bại → reload state |
+| `E-UPD-003` | Kiểm tra checksum thất bại | Có | Hủy staging, giữ bản cũ + backup |
+| `E-UPD-004` | Cài đặt thất bại | Có | Rollback nếu hỗ trợ, nếu không → `failed` + hướng dẫn |
+| `E-UPD-005` | Xác minh sau update thất bại | Có | Rescan, giữ backup |
+| `E-BAK-001` | Backup thất bại (bắt buộc) | Có | Chặn update (INV-07) |
+| `E-BAK-002` | Backup đang được dùng | Không | Chặn xóa (INV-08) |
+| `E-BAK-003` | Không xác định được user data | Không | Giảm `backup_mode`, hiển thị cảnh báo |
+
+## 6. Storage, export, config
+
+| Code | Message | Retryable | Recovery |
+|---|---|---|---|
+| `E-STO-001` | Đường dẫn nằm ngoài root cho phép | Không | Reject path traversal |
+| `E-STO-002` | Không đủ dung lượng | Có | Hủy migration/cài đặt |
+| `E-EXP-001` | Profile sai schema version | Không | Reject import (AC-16) |
+| `E-EXP-002` | Profile chứa secret | Không | Reject/scrub, không import |
+| `E-EXP-003` | Import validation thất bại | Không | Hiển thị lỗi từng entry, không apply một phần |
+| `E-CFG-001` | Config không hợp lệ | Không | Giữ config cũ, log lỗi |
+| `E-SEC-001` | Thao tác bị từ chối bởi trust policy | Không | Audit denied event |
+
+## 7. Logging rule
+
+- `code` + `targetId` + `durationMs` + `actor` luôn có trong span; `message` user-facing.
+- Details chỉ chứa giá trị đã redact; stdout/stderr bị cap 1 MiB mỗi stream.
+- Mọi `E-PROC-*`, `E-SEC-*`, `E-ADP-004` phải có `AuditEvent` tương ứng.
+- M3 bổ sung event audit: `provider.capability.granted/revoked`, `adoption.granted/revoked`, `adoption.consent.denied`, `process.denied/executed/failed`.
+- `provider://error` chỉ mang `{ providerId, code, operation }`; UI map thành `AppErrorDto` để hiển thị, không lấy stdout/stderr từ event.

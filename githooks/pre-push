@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Chặn push sai rule branch — xem docs/engineering/GIT-BRANCHING.md
+set -euo pipefail
+
+current="$(git rev-parse --abbrev-ref HEAD)"
+slug_re='^(feature|fix|hotfix)/[a-z0-9]+(-[a-z0-9]+){1,15}$'
+release_re='^release/v[0-9]+\.[0-9]+\.[0-9]+$'
+
+if [[ "$current" != "main" && "$current" != "dev" \
+      && ! "$current" =~ $slug_re && ! "$current" =~ $release_re ]]; then
+  echo "[pre-push] Branch '$current' sai rule. Xem docs/engineering/GIT-BRANCHING.md." >&2
+  exit 1
+fi
+
+while read -r _local_ref _local_sha remote_ref _remote_sha; do
+  [[ -z "$remote_ref" ]] && continue
+  target="${remote_ref#refs/heads/}"
+
+  if [[ "$target" == "main" ]]; then
+    if [[ "$current" != "release"* && "$current" != "hotfix"* && "$current" != "main" ]]; then
+      echo "[pre-push] main chỉ nhận từ release/* hoặc hotfix/* (hiện tại: $current)." >&2
+      exit 1
+    fi
+  fi
+
+  if [[ "$target" == "dev" && "$current" == "main" ]]; then
+    echo "[pre-push] Không push dev từ main; hãy branch từ dev." >&2
+    exit 1
+  fi
+done

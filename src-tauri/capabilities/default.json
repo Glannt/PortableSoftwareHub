@@ -1,0 +1,13 @@
+{
+  "identifier": "default",
+  "description": "M1 baseline, window sizing and folder picker for the main window",
+  "permissions": [
+    "core:default",
+    "core:window:allow-current-monitor",
+    "core:window:allow-set-size",
+    "core:window:allow-center",
+    "core:window:allow-show",
+    "dialog:allow-open"
+  ],
+  "windows": ["main"]
+}

@@ -1,0 +1,14 @@
+# Architecture Decision Records
+
+| ADR | Title | Status |
+|---|---|---|
+| [0001](0001-three-bounded-contexts.md) | Chia domain thành 3 bounded contexts | Accepted |
+| [0002](0002-tauri-vue-rust-sqlx.md) | Stack Tauri 2 + Vue 3 + Rust + SQLx | Accepted |
+| [0003](0003-capability-based-providers.md) | Provider capability-based, không monolithic trait | Accepted |
+| [0004](0004-adoption-explicit-consent.md) | Adopt là nghiệp vụ có xác nhận và cấp capability riêng | Accepted |
+| [0005](0005-local-first-privacy.md) | Local-first, usage opt-in, không telemetry | Accepted |
+| [0006](0006-multi-stage-scanning.md) | Multi-stage scan + confidence + reconciliation | Accepted |
+| [0007](0007-cli-execution-boundary.md) | CLI execution: allowlist, args array, timeout, audit | Accepted |
+| [0008](0008-installation-identity.md) | Installation identity là application + normalized path | Accepted |
+
+Quy ước: mỗi ADR ghi Context → Decision → Consequences → Alternatives. ADR mới chỉ được tạo khi quyết định khó đảo ngược; thông số cấu hình (O01–O10) không cần ADR.

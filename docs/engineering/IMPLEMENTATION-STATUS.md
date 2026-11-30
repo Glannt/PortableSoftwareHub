@@ -1,0 +1,120 @@
+# Implementation Status — M1 Foundation, M2 Inventory & Scanner, M3 Provider Framework
+
+> Cập nhật: 2026-11-30. Trạng thái: **M1 + M2 + M3 hoàn thành + UX patch**, đang mở gate M4 theo yêu cầu user: **inventory tự động (registry/AppX) + pipeline preview → consent → tải/verify → silent install**. GUI M3 vẫn chờ user ký biên bản.
+
+## 1. Phạm vi đã implement
+
+| Thành phần | Vị trí | Ghi chú |
+|---|---|---|
+| Desktop shell | `src/App.vue`, `src/components/`, `src/views/` | 6 route: Dashboard, Inventory, Scan, Updates, Discover, Settings |
+| Design system | `src/style.css`, `src/components/ui/`, `tailwind.config.js` | Dark theme, focus ring, shadcn-vue conventions |
+| State/IPC client | `src/stores/app.ts`, `src/lib/ipc.ts`, `src/lib/types.ts` | Error envelope `ok/data` / `ok/error`, Tauri scan/provider events |
+| Config | `src-tauri/src/config.rs` | `config.toml`; privacy tracking **mặc định tắt**; `ProviderConfig` (allowlist gồm `choco.exe`, file URL flag, timeout, `webUrls` do user nhập); `ScanConfig.targets` lưu danh sách thư mục quét; `load_or_init` tự bổ sung entry allowlist mới cho config.toml cũ |
+| Database | `src-tauri/migrations/0001…0008_*.sql` | 8 migrations; `provider_capability_grants`, audit append-only, `0008` bổ sung field consent/hash/command cho `update_jobs` |
+| DB init | `src-tauri/src/infrastructure/database/mod.rs` | SQLx pool, WAL, FK on, busy timeout 5s; assert 8 migrations |
+| Logging | `src-tauri/src/infrastructure/logging.rs` | tracing + daily rolling file trong `StorageRoots.logs` |
+| Domain contracts | `src-tauri/src/domain/` | Analytics, catalog, installation, provider, adoption, scanning, update, version |
+| Scanner | `domain/scanning.rs`, `infrastructure/scanner/`, `application/scanner.rs` | Multi-stage scan, PE/registry/AppX/WinGet/Scoop adapter, dedup/confidence, checkpoint/resume |
+| Provider domain | `domain/provider.rs`, `domain/adoption.rs` | 9 capability, trust policy, DTO grant/strategy/adoption/version |
+| Provider infra | `infrastructure/provider/{builtin,manifest,process}.rs` | 3 builtin provider, manifest validator, CLI boundary |
+| Provider service | `application/provider.rs` | Seed, grant, strategy ranking, adoption preview/adopt/revoke/list, version check local-only, process audit |
+| IPC commands | `src-tauri/src/commands/mod.rs`, `src-tauri/src/lib.rs` | 41 command snake_case (16 M1/M2 + 14 M3 + 4 UX patch + 2 web lookup + 5 M4 inventory/pipeline) |
+| Error model | `src-tauri/src/error.rs` | `E-PROV-*`, `E-PROC-*`, `E-ADP-*`; `AppErrorDto` có `details?` |
+| Identity | `src-tauri/src/domain/ids.rs`, `time.rs` | `new_id()`, millis → ISO UTC |
+| CI | `.github/workflows/ci.yml` | cargo fmt/clippy/test + npm typecheck/test/build; build-release on tag |
+
+## 2. Tauri commands
+
+Bảng đầy đủ xem [`API-CONTRACTS.md`](API-CONTRACTS.md) §2.1. Tóm tắt theo milestone:
+
+- **M1/M2 (16):** `system_health`, `inventory_list`, `inventory_get_installation`, `scanner_sessions`, `scanner_start_scan`, `scanner_cancel_scan`, `scanner_resume_scan`, `scanner_get_report`, `scanner_list_findings`, `scanner_set_mapping`, `catalog_repositories`, `update_history`, `storage_get_roots`, `storage_set_roots`, `analytics_usage_stats`, `analytics_set_tracking`.
+- **M3 (14):** `provider_list`, `provider_get_config`, `provider_check_capability`, `provider_set_grant`, `provider_revoke_grants`, `provider_strategies`, `provider_validate_manifest`, `provider_run_cli`, `provider_cancel_cli`, `adoption_preview`, `adoption_list`, `adoption_adopt`, `adoption_revoke`, `version_check`.
+- **UX patch (4):** `scanner_get_targets`, `scanner_set_targets`, `scanner_suggest_mapping`, `catalog_storage_profile`.
+- **Web lookup (2):** `provider_set_web_urls`, `version_check_web`.
+- **M4 inventory + pipeline (5):** `scanner_get_scan_config`, `update_preview`, `update_prepare`, `update_execute`, `update_cancel`.
+
+Events đã emit: `scan://progress`, `scan://completed`, `scan://cancelled`, `scan://failed`, `provider://error`.
+
+## 3. Hành vi Scanner (M2, giữ nguyên)
+
+- Quick: registry uninstall + AppX + WinGet/Scoop package + Start Menu; không traverse toàn ổ.
+- Deep/Targeted/Removable: walkdir theo target, PE metadata, portable marker; cancel hợp tác.
+- Incremental: resume từ checkpoint nếu `exclusionsHash` khớp; config đổi → scan lại từ đầu.
+- Reconciliation: dedup, confidence; chỉ finding `linked` upsert inventory; `needs_review` chờ user map.
+- Safety: target phải absolute + tồn tại; không chạy executable từ manifest.
+- **Inventory mặc định (M4):** `App.vue` đọc `scanner_get_scan_config` (`quickOnStartup`, mặc định `true`) rồi chạy Quick scan ngay sau `refresh()`: registry HKLM/HKCU (kể cả `WOW6432Node`) đọc `DisplayName`/`DisplayVersion`/`UninstallString`, AppX/MSIX (version 4 cụm), WinGet/Scoop, Start Menu. Listener `scan://*` được đăng ký **trước** khi scan chạy; `scan://completed` refresh lại inventory. Guard session `quick + running` chặn scan trùng khi HMR/remount.
+- **UX patch:** UI Scanner có folder picker (`@tauri-apps/plugin-dialog`), danh sách thư mục lưu trong `config.toml`, thêm/xoá từng thư mục; target vẫn được validate absolute + tồn tại ở backend. Từ M4 picker **chỉ dùng để nhận diện app portable** (mode mặc định `targeted`); registry/AppX không còn là thao tác thủ công.
+- **Mapping suggestion:** `scanner_suggest_mapping` đối chiếu `application_identifiers` + `installations` + catalog nội bộ; UI tự gợi ý khi tải findings, user bấm "Áp dụng gợi ý" hoặc gán tay. Không tự động gán (AC-11). Sửa lỗi insert finding bind nhầm `application_id` vào `installation_id`.
+- **Catalog local:** `catalog_storage_profile` chứa bản đồ đường dẫn installed/portable của VS Code, Antigravity, JetBrains (theo mô tả user); không network, không Google API. Provider search API vẫn nằm M4.
+- **Window:** `visible: false` + `currentMonitor/scaleFactor` → `computeWindowSize()` (80%, clamp 900–1440 × 600–900, đồng thời clamp theo monitor trừ 32px để không tràn viền) → `setSize()` → `center()` → `show()`; fallback `show()` sau 2s từ Rust nếu JS lỗi. IPC guard trả `E-UI-000` có hướng dẫn thay vì `TypeError` khi mở bằng trình duyệt thường. Logic sizing có unit test trong `src/lib/window.test.ts`.
+
+## 4. Hành vi Provider Framework (M3)
+
+- **Capability gate:** read-only được phép khi provider bật; `download/install/update/uninstall` cần grant riêng. `uninstall` yêu cầu trust ≥ `trusted`; capability còn lại yêu cầu ≥ `community`.
+- **Builtin matrix:** GitHub (search, resolveVersion, listReleases, download, verifySignature), WinGet (search, listInstalled, resolveVersion, listReleases, install, update, uninstall, verifySignature), Scoop (search, listInstalled, resolveVersion, listReleases, install, update, uninstall), Chocolatey (search, listInstalled, resolveVersion, listReleases, install, update, uninstall). Seed idempotent vào `package_sources`; adapter conditional của GitHub để `false` nên UI hiện Manual/Unsupported. Allowlist mặc định có `choco.exe`.
+- **Grant audit:** mỗi cấp/thu hồi ghi `provider.capability.granted/revoked`; `provider_revoke_grants` xóa toàn bộ grant của provider.
+- **Strategy ranking:** trust weight + builtin bonus + current provider bonus + granted bonus; filter theo `allows(capability)`; không trả strategy unsupported.
+- **CLI boundary:** `executable` + mảng `args`; deny nếu ngoài allowlist, arg rỗng/control, >64 args, timeout ngoài 1–600s, `workingDirectory` không absolute. `elevationConfirmed` mặc định `false`; mọi request (kể cả denied) ghi `process.denied/executed/failed`; stdout/stderr cap 1 MiB; cancel qua `provider_cancel_cli`.
+- **Manifest validator:** reject `schemaVersion != 1`, URL không HTTPS, field `shell/cmd/script/commandLine`, placeholder lạ, `strategy.kind/op` không hợp lệ, checksum không phải sha256 hex 64, absolute path ngoài allowlist. Validate trước khi lưu; không apply một phần.
+- **Adoption:** preview hiển thị provider/package/updater/instances/userDataPaths/capability/warnings. `consent: false` bị chặn cả UI lẫn backend và vẫn audit `adoption.consent.denied`. Confidence `low` → `E-ADP-001`; capability không khả dụng → `E-ADP-003`. Revoke chuyển `managed → unmanaged`, giữ nguyên installation/application.
+- **Version check:** hai chế độ tách bạch. `version_check` chỉ đọc release cache local (`latestSource: "local"`). `version_check_web` (user duyệt mở gate M4 riêng cho tính năng này) thứ tự ưu tiên: (1) URL do user nhập trong Settings (`provider_set_web_urls`, chỉ http/https), (2) endpoint xác nhận: VS Code → GitHub Releases, IntelliJ/PyCharm/WebStorm → JetBrains releases API, (3) CLI package manager read-only: `winget show` / `choco list` / `scoop info` với args do Rust dựng cố định, có audit/timeout/cancel, không elevation. Kết quả lưu vào `releases`, trả `latestSource: "web"` kèm `reason` nêu rõ nhãn nguồn cụ thể (`GitHub releases API`, `JSON releases API`, `Filename trong URL download`, `HTML page`, `WinGet CLI (winget show)`, …) và URL/package id. Parser URL thử JSON releases API → số version trong filename URL → HTML; bỏ arch (`x64`) và date (`2026-11-30`). Không có nguồn thì trả `unknown` thay vì đoán (Antigravity không có repo mặc định). Read-only, không tự tải/cài/cập nhật. Trả rõ `unknown`, `manual`, `unsupported`, `up_to_date`, `update_available` kèm reason.
+- **Scanner gom app:** mỗi thư mục app chỉ giữ 1 EXE chính (ưu tiên PE product name trùng tên folder, rồi tên file trùng folder, rồi kích thước); loại EXE phụ `uninstall/unins/updater/update/helper/crash/repair/cleanup/elevate`. Finding PE lưu `install_path` = thư mục app, `executable_path` = EXE chính, kèm `category` suy từ token path (`IDEs`/`Tools`/`Browsers`) rồi đến catalog/name (`ide`/`browser`/`tool`/`unknown`). Quét lại bản cũ (install_path trỏ EXE) cập nhật tại chỗ theo `executable_path`, không trùng dòng. `app_folder`/`category` được trả qua `installation_list`/`installation_get`.
+- **UI:** Discover hiển thị capability chips + trạng thái grant (4 provider); Settings có grant toggle theo từng capability, allowlist CLI, manifest validator, và form quản lý URL version do user cung cấp; Inventory có wizard Adopt với checkbox capability + consent riêng, Revoke, bảng kèm cột Folder app + nhóm, và kết quả version check với nguồn cụ thể.
+- **Pipeline M4 (gated):** `update_preview` chỉ đọc release cache + URL do user nhập, trả `commandPreview` (argv cố định do Rust dựng) và `blockers`, **không network/không thực thi**. `update_prepare` bắt `consent=true`, tải installer (tối đa 512 MiB, timeout 120s) vào `Downloads/staging/<jobId>`, so SHA-256 rồi hỏi `Get-AuthenticodeSignature` qua CLI boundary (allowlist + audit + cancel); sai hash/chữ ký → `failed`, xoá staging. `update_execute` hỏi lại consent, kiểm tra lại provider grant **và** adoption record active có capability `update`, CAS `verifying → applying`, chạy silent argv cố định (`msiexec /i … /qn /norestart`, `/VERYSILENT /NORESTART /SP-`, `/S`), không elevation, ghi audit. `provider_run_cli` (IPC công khai) từ chối `msiexec.exe`/`powershell.exe` để không bypass pipeline. `UpdateView.vue` hiện dry-run + 2 checkbox consent riêng + huỷ job. Chưa có backup/rollback/portable atomic swap/PM-driven install (xem §6).
+
+## 5. Kết quả verification
+
+| Gate | Kết quả |
+|---|---|
+| `cargo fmt --manifest-path src-tauri/Cargo.toml --check` | pass |
+| `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings` | pass |
+| `cargo test --manifest-path src-tauri/Cargo.toml --all-targets` | 77 passed, 0 failed |
+| `npm run typecheck` | pass |
+| `npm test` | 34 passed (IPC + provider store + UX patch + window/display + version/web + suggestion + URL config + auto inventory config + gated pipeline store) |
+| `npm run build` | pass (`dist/`) |
+| `npm run tauri -- build` | pass — MSI (6.60 MiB) + NSIS (4.63 MiB), artifact mới sau M4 pipeline |
+| `npm audit --omit=dev` | 0 vulnerability |
+| Smoke test M1 `portable-software-hub.exe` | Chạy 6s không exit; tạo config + SQLite đúng `%APPDATA%\PortableSoftwareHub` |
+
+### Dependency alignment (UX patch)
+
+- `Cargo.toml`: `rust-version = "1.92"` (toolchain đang dùng là 1.100). Cargo resolver theo MSRV đã khóa `tauri` 2.12.7 trong khi npm `@tauri-apps/api` là 2.13.0 → `tauri build` báo version mismatch. Nâng MSRV cho phép lockfile dùng `tauri` 2.13.0 / `tauri-build` 2.8.0 / `tauri-plugin` 2.8.0 / `tauri-utils` 2.11.0, khớp npm.
+- `tauri-plugin-dialog = { version = "2.8.4", default-features = false }`: tắt feature `gtk3` (chỉ cần trên Linux) để tránh xung đột `links = "gtk-3"` giữa `rfd 0.17` (gtk-sys 0.18) và `tauri 2.13` (gtk-sys 0.19). Windows dùng API native của `rfd`, nên không bị ảnh hưởng.
+- Clippy 1.100 báo `manual_is_multiple_of` tại `infrastructure/scanner/pe.rs`; đã đổi sang `is_multiple_of(4)`.
+- `npm run tauri -- dev` khởi động lại sau khi dọn process stale gây `EBUSY`; cần user xác nhận cửa sổ hiển thị đúng kích thước/vị trí.
+
+## 6. Giới hạn cố ý sau M3
+
+- Đã có adapter web read-only cho latest version (GitHub/JetBrains) và download/verify/silent install có xác nhận cho installer MSI/Inno/NSIS. Chưa có catalog search, PM-driven install, hay auto-update nền (cố ý không làm).
+- Chưa có backup/restore, rollback engine, portable `current` atomic swap; `update_jobs` có state đầy đủ nhưng pipeline M4 mới đi `queued → verifying → applying → completed/failed/cancelled` (bỏ qua `backup/validating/rolled_back`). Không hứa rollback cho installer tùy ý.
+- Chưa có import/export profile, ArtCraft, DBX, usage tracking ghi dữ liệu (M6).
+- Icon là placeholder do `tools/generate_icons.mjs` tạo; thay bằng brand asset trước release.
+- Chưa có portable build riêng (M7); hiện chỉ có installer MSI + NSIS.
+- Dev dependencies có advisory từ chain `vitest`/`vite`; prod deps sạch. Review trước M7.
+- Performance baseline là giả thuyết, chưa đo thực tế (M7).
+
+## 7. Gate sang M4
+
+- [x] Migration 0006 chạy sạch từ `0001`; assert 6 migrations
+- [x] 14 command M3 đăng ký và trả error envelope snake_case
+- [x] 3 builtin provider seeding idempotent
+- [x] Capability grant/consent có test + audit
+- [x] CLI deny/timeout/cancel/manifest validator có unit test
+- [x] Adopt/Revoke giữ nguyên installation; version check phân biệt unknown/update_available
+- [x] CI xanh (fmt/clippy/cargo test/typecheck/Vitest/build)
+- [ ] Nghiệm thu AC-05/06/12/14 bởi user
+
+## 8. Hướng dẫn chạy
+
+```powershell
+cd D:/WorkSpace/project/PortableSoftwareHub
+npm install
+npm run tauri -- dev
+npm run typecheck
+npm test
+cargo test --manifest-path src-tauri/Cargo.toml --all-targets
+cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+npm run tauri -- build
+```
+
+Config và DB nằm ở `%APPDATA%\PortableSoftwareHub\`; xóa thư mục này để reset sạch.
