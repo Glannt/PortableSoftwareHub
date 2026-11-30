@@ -440,10 +440,14 @@ pub fn deduplicate(findings: Vec<Finding>) -> Vec<Finding> {
         .filter(|finding| finding.status == FindingStatus::Linked)
         .map(|finding| normalize_name(&finding.raw_name))
         .collect();
+    let mut seen_shortcut_names = HashSet::new();
     result.retain(|finding| {
-        !(finding.source == "start_menu"
-            && finding.status == FindingStatus::Unresolved
-            && linked_names.contains(&normalize_name(&finding.raw_name)))
+        if finding.source != "start_menu" || finding.status != FindingStatus::Unresolved {
+            return true;
+        }
+        let name = normalize_name(&finding.raw_name);
+        // Trùng app đã Linked hoặc trùng shortcut khác (VD nested folder) → bỏ.
+        !linked_names.contains(&name) && seen_shortcut_names.insert(name)
     });
 
     result
@@ -593,7 +597,17 @@ mod tests {
             },
         );
         assert_eq!(shortcut.status, FindingStatus::Unresolved);
-        let result = deduplicate(vec![registry, shortcut]);
+        let duplicate_shortcut = finding(
+            "f3",
+            "Discord",
+            Some(r"C:\Start Menu\Discord\Discord.lnk"),
+            ScanEvidence {
+                source: "start_menu".into(),
+                shortcut_match: true,
+                ..ScanEvidence::default()
+            },
+        );
+        let result = deduplicate(vec![registry, shortcut, duplicate_shortcut]);
         assert_eq!(result.len(), 1);
         assert_eq!(result[0].source, "registry");
     }

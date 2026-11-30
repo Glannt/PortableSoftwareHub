@@ -99,8 +99,9 @@ Sau dedup:
   `tunnel`, `cef`, `clink`, `copilot`, `odoo`, …) và EXE trong thư mục internal (`bin/`, `jbr/bin/`,
   `data/extensions/`, `resources/extras/`, `_/`, …) — tránh hàng chục finding cho một app.
 - Registry component (`SystemComponent=1`, `MsiExec.exe /X{GUID}` không có `InstallLocation`) và folder
-  vendor `known_dir` không có EXE ở root bị bỏ ngay từ source; shortcut Start Menu trùng tên app đã
-  `Linked` bị suppressed — giữ Findings gọn mà không mất installation.
+  vendor `known_dir` không có EXE ở root bị bỏ ngay từ source; shortcut Start Menu của OS hoặc help/
+  uninstall bị bỏ, shortcut trùng tên app đã `Linked` hoặc trùng tên shortcut khác bị suppressed —
+  giữ Findings gọn mà không mất installation.
 - **Không làm mất inventory cũ** nếu scan fail giữa chừng: mọi ghi DB nằm trong transaction; checkpoint riêng (INV-18).
 - Sinh `scan_report`: files_seen, findings_count, error_summary_json, per-drive status.
 

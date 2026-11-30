@@ -74,6 +74,42 @@ fn directory_has_executable(path: &Path) -> bool {
     })
 }
 
+/// Shortcut của OS (Accessories/System Tools/…) và shortcut help/uninstall không phải app độc lập.
+fn is_noise_shortcut(root: &Path, path: &Path) -> bool {
+    const NAME_TOKENS: [&str; 6] = [
+        "uninstall",
+        "help",
+        "manual",
+        "module docs",
+        "what is new",
+        "readme",
+    ];
+    const FOLDERS: [&str; 5] = [
+        "accessibility",
+        "administrative tools",
+        "system tools",
+        "accessories",
+        "windows powershell",
+    ];
+    let name = path
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if NAME_TOKENS.iter().any(|token| name.contains(token)) {
+        return true;
+    }
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .components()
+        .any(|component| {
+            component
+                .as_os_str()
+                .to_str()
+                .is_some_and(|part| FOLDERS.contains(&part.to_ascii_lowercase().as_str()))
+        })
+}
+
 fn uninstall_registry(errors: &mut BTreeMap<String, i64>) -> Vec<RawFinding> {
     let locations = [
         (
@@ -310,7 +346,7 @@ fn start_menu(errors: &mut BTreeMap<String, i64>) -> Vec<RawFinding> {
 
     let mut findings = Vec::new();
     for root in roots {
-        let walker = WalkDir::new(root)
+        let walker = WalkDir::new(&root)
             .max_depth(3)
             .follow_links(false)
             .into_iter();
@@ -323,6 +359,9 @@ fn start_menu(errors: &mut BTreeMap<String, i64>) -> Vec<RawFinding> {
             let Some(name) = entry.path().file_stem().and_then(|s| s.to_str()) else {
                 continue;
             };
+            if is_noise_shortcut(&root, entry.path()) {
+                continue;
+            }
             findings.push(RawFinding {
                 source: "start_menu",
                 name: name.to_string(),
@@ -591,6 +630,23 @@ mod tests {
             r"C:\Program Files\Bruno\uninstall.exe"
         )));
         assert!(!is_pathless_msi_component(None));
+    }
+
+    #[test]
+    fn os_and_help_shortcuts_are_filtered() {
+        let root = Path::new(r"C:\Start Menu\Programs");
+        assert!(is_noise_shortcut(
+            root,
+            Path::new(r"C:\Start Menu\Programs\Accessories\Magnify.lnk")
+        ));
+        assert!(is_noise_shortcut(
+            root,
+            Path::new(r"C:\Start Menu\Programs\WinRAR\Uninstall WinRAR.lnk")
+        ));
+        assert!(!is_noise_shortcut(
+            root,
+            Path::new(r"C:\Start Menu\Programs\Cursor\Cursor.lnk")
+        ));
     }
 
     #[test]
