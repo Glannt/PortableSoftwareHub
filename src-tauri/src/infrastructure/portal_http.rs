@@ -6,7 +6,8 @@ use std::{future::Future, time::Duration};
 
 /// URL Worker cố định; không đọc từ cấu hình để cấu hình không đổi được nơi nhận mật khẩu.
 pub const WORKER_URL: &str = "https://portal-worker.tongnguyenthanhdo.workers.dev";
-const DOC_TIMEOUT: Duration = Duration::from_secs(10);
+/// Timeout mặc định cho Worker và tài liệu nhỏ; bộ cài truyền timeout dài hơn vào `new`.
+pub const DOC_TIMEOUT: Duration = Duration::from_secs(10);
 const POST_MAX_BYTES: usize = 128 * 1024;
 
 /// Cổng mạng của module portal; test thay bằng bản giả.
@@ -17,6 +18,13 @@ pub trait PortalHttp: Send + Sync {
         path: &str,
         body: Value,
     ) -> impl Future<Output = Result<(u16, Value), PortalError>> + Send;
+
+    /// `GET <WORKER_URL><path>`, tối đa `max` byte, KHÔNG theo redirect (cùng client với `post_json`).
+    fn get_worker(
+        &self,
+        path: &str,
+        max: usize,
+    ) -> impl Future<Output = Result<Vec<u8>, PortalError>> + Send;
 
     /// `GET url`, tối đa `max` byte; vượt giới hạn → `DocumentInvalid`.
     fn get_bytes(
@@ -34,11 +42,12 @@ pub struct ReqwestPortalHttp {
 }
 
 impl ReqwestPortalHttp {
-    pub fn new() -> Result<Self, PortalError> {
-        let build = |policy| {
+    /// `docs_timeout` áp cho tải tài liệu/bộ cài từ URL trong tài liệu ký; Worker luôn dùng `DOC_TIMEOUT`.
+    pub fn new(docs_timeout: Duration) -> Result<Self, PortalError> {
+        let build = |policy, timeout| {
             reqwest::Client::builder()
                 .https_only(true)
-                .timeout(DOC_TIMEOUT)
+                .timeout(timeout)
                 .redirect(policy)
                 .user_agent("PortableSoftwareHub/0.1")
                 .build()
@@ -52,8 +61,8 @@ impl ReqwestPortalHttp {
             }
         });
         Ok(Self {
-            worker: build(reqwest::redirect::Policy::none())?,
-            docs: build(https_only)?,
+            worker: build(reqwest::redirect::Policy::none(), DOC_TIMEOUT)?,
+            docs: build(https_only, docs_timeout)?,
         })
     }
 }
@@ -88,6 +97,19 @@ impl PortalHttp for ReqwestPortalHttp {
             status,
             serde_json::from_slice(&bytes).unwrap_or(Value::Null),
         ))
+    }
+
+    async fn get_worker(&self, path: &str, max: usize) -> Result<Vec<u8>, PortalError> {
+        let response = self
+            .worker
+            .get(format!("{WORKER_URL}{path}"))
+            .send()
+            .await
+            .map_err(|_| PortalError::NetworkUnavailable)?;
+        if !response.status().is_success() {
+            return Err(PortalError::NetworkUnavailable);
+        }
+        read_capped(response, max).await
     }
 
     async fn get_bytes(&self, url: &str, max: usize) -> Result<Vec<u8>, PortalError> {

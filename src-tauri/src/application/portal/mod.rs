@@ -3,7 +3,7 @@
 use crate::{
     domain::{ids::new_id, time::now_millis},
     error::{AppError, AppResult, PortalError},
-    infrastructure::portal_http::{PortalHttp, ReqwestPortalHttp, WORKER_URL},
+    infrastructure::portal_http::{PortalHttp, ReqwestPortalHttp, DOC_TIMEOUT},
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use chrono::{DateTime, Utc};
@@ -70,6 +70,7 @@ fn invalid(e: LicenseError) -> PortalError {
     PortalError::DocumentInvalid(e.code().into())
 }
 
+/// Ghi audit; lỗi ghi audit chỉ được log, không làm hỏng thao tác đã thành công.
 async fn audit(
     pool: &SqlitePool,
     event_type: &str,
@@ -77,8 +78,8 @@ async fn audit(
     target_id: &str,
     status: &str,
     metadata: Value,
-) -> AppResult<()> {
-    sqlx::query(
+) {
+    let result = sqlx::query(
         "INSERT INTO audit_events \
          (id, event_type, actor, target_type, target_id, action, status, metadata_json, created_at) \
          VALUES (?, ?, ?, 'portal', ?, ?, ?, ?, ?)",
@@ -92,31 +93,22 @@ async fn audit(
     .bind(metadata.to_string())
     .bind(now_millis())
     .execute(pool)
-    .await?;
-    Ok(())
+    .await;
+    if result.is_err() {
+        tracing::warn!(event_type, "portal audit write failed");
+    }
 }
 
-/// Kiểm vé nhận từ Worker và lưu thành phiên duy nhất. Trả id tài khoản đã ký trong vé.
-async fn accept_ticket(
-    pool: &SqlitePool,
+/// Kiểm vé nhận từ Worker (chữ ký, chưa hết hạn); trả id tài khoản đã ký trong vé.
+fn verify_new_ticket(
     ticket: &str,
     root: &VerifyingKey,
     now: DateTime<Utc>,
-) -> AppResult<String> {
+) -> Result<String, PortalError> {
     let verified = verify_ticket_any_product(ticket, root, now).map_err(invalid)?;
     if verified.expired {
-        return Err(PortalError::DocumentInvalid("vé đã hết hạn".into()).into());
+        return Err(PortalError::DocumentInvalid("vé đã hết hạn".into()));
     }
-    sqlx::query(
-        "INSERT INTO portal_session (id, ticket, account_id, received_at) VALUES (1, ?, ?, ?) \
-         ON CONFLICT(id) DO UPDATE SET ticket = excluded.ticket, \
-         account_id = excluded.account_id, received_at = excluded.received_at",
-    )
-    .bind(ticket)
-    .bind(&verified.account.id)
-    .bind(now.to_rfc3339())
-    .execute(pool)
-    .await?;
     Ok(verified.account.id)
 }
 
@@ -138,25 +130,43 @@ pub async fn login(
     let body = json!({ "accountId": account_id, "password": password });
     let outcome = async {
         let (status, body) = http.post_json("/v1/login", body).await?;
-        match status {
-            200 => Ok(ticket_from_body(&body)?),
-            401 => Err(PortalError::LoginFailed),
-            429 => Err(PortalError::LoginLocked),
-            403 => Err(PortalError::AccountBlocked),
-            _ => Err(PortalError::NetworkUnavailable),
+        let ticket = match status {
+            200 => ticket_from_body(&body)?,
+            401 => return Err(PortalError::LoginFailed),
+            429 => return Err(PortalError::LoginLocked),
+            403 => return Err(PortalError::AccountBlocked),
+            _ => return Err(PortalError::NetworkUnavailable),
+        };
+        // Vé phải thuộc đúng tài khoản đã gõ (so khớp phân biệt hoa/thường như Worker lưu).
+        if verify_new_ticket(&ticket, root, now)? != account_id {
+            return Err(PortalError::DocumentInvalid(
+                "vé không khớp tài khoản".into(),
+            ));
         }
+        Ok(ticket)
     }
     .await;
     let result = match outcome {
-        Ok(ticket) => accept_ticket(pool, &ticket, root, now).await,
+        Ok(ticket) => sqlx::query(
+            "INSERT INTO portal_session (id, ticket, account_id, received_at) VALUES (1, ?, ?, ?) \
+             ON CONFLICT(id) DO UPDATE SET ticket = excluded.ticket, \
+             account_id = excluded.account_id, received_at = excluded.received_at",
+        )
+        .bind(ticket)
+        .bind(account_id)
+        .bind(now.to_rfc3339())
+        .execute(pool)
+        .await
+        .map(|_| ())
+        .map_err(AppError::from),
         Err(e) => Err(e.into()),
     };
     let (status, metadata) = match &result {
-        Ok(_) => ("success", json!({})),
+        Ok(()) => ("success", json!({})),
         Err(e) => ("failure", json!({ "code": e.code() })),
     };
-    audit(pool, "portal.login", "user", account_id, status, metadata).await?;
-    result.map(|_| ())
+    audit(pool, "portal.login", "user", account_id, status, metadata).await;
+    result
 }
 
 async fn load_session(pool: &SqlitePool) -> AppResult<Option<String>> {
@@ -174,8 +184,9 @@ pub async fn logout(pool: &SqlitePool) -> AppResult<()> {
     Ok(())
 }
 
-/// Đổi vé hiện có lấy vé mới. 403 → xóa phiên (tài khoản bị chặn); 401 → xóa phiên (vé không còn
-/// hiệu lực); mất mạng → giữ phiên và danh mục đã lưu.
+/// Đổi vé hiện có lấy vé mới. 403/401 → xóa phiên; mất mạng → giữ phiên và danh mục đã lưu.
+/// Mọi ghi vào phiên có điều kiện `ticket = <vé đã gửi>`: nếu trong lúc chờ Worker người dùng
+/// đã đăng xuất hoặc đăng nhập tài khoản khác thì kết quả làm mới bị bỏ, không ghi đè.
 pub async fn refresh(
     pool: &SqlitePool,
     http: &impl PortalHttp,
@@ -190,7 +201,18 @@ pub async fn refresh(
         match status {
             200 => {
                 let new_ticket = ticket_from_body(&body)?;
-                Ok(accept_ticket(pool, &new_ticket, root, now).await?)
+                let account = verify_new_ticket(&new_ticket, root, now)?;
+                sqlx::query(
+                    "UPDATE portal_session SET ticket = ?, account_id = ?, received_at = ? \
+                     WHERE id = 1 AND ticket = ?",
+                )
+                .bind(new_ticket)
+                .bind(&account)
+                .bind(now.to_rfc3339())
+                .bind(&ticket)
+                .execute(pool)
+                .await?;
+                Ok(account)
             }
             403 => Err(AppError::from(PortalError::AccountBlocked)),
             401 => Err(PortalError::SignedOut.into()),
@@ -209,14 +231,17 @@ pub async fn refresh(
                 "success",
                 json!({}),
             )
-            .await?
+            .await
         }
         Err(e) => {
             if matches!(
                 e,
                 AppError::Portal(PortalError::AccountBlocked | PortalError::SignedOut)
             ) {
-                logout(pool).await?;
+                sqlx::query("DELETE FROM portal_session WHERE id = 1 AND ticket = ?")
+                    .bind(&ticket)
+                    .execute(pool)
+                    .await?;
             }
             audit(
                 pool,
@@ -226,7 +251,7 @@ pub async fn refresh(
                 "failure",
                 json!({ "code": e.code() }),
             )
-            .await?;
+            .await;
         }
     }
     result.map(|_| ())
@@ -238,12 +263,8 @@ pub async fn fetch_catalog(
     http: &impl PortalHttp,
     root: &VerifyingKey,
 ) -> AppResult<()> {
-    let bytes = http
-        .get_bytes(&format!("{WORKER_URL}/v1/catalog"), MAX_CATALOG_BYTES)
-        .await?;
-    if bytes.len() > MAX_CATALOG_BYTES {
-        return Err(PortalError::DocumentInvalid("danh mục quá lớn".into()).into());
-    }
+    // Worker không được chuyển hướng: dùng get_worker (không theo redirect).
+    let bytes = http.get_worker("/v1/catalog", MAX_CATALOG_BYTES).await?;
     verify_catalog(&bytes, root).map_err(invalid)?;
     let json = String::from_utf8(bytes)
         .map_err(|_| PortalError::DocumentInvalid("danh mục không phải UTF-8".into()))?;
@@ -299,7 +320,14 @@ pub async fn view(
 
 /// `appDataId` đi vào đường dẫn: chỉ nhận `[A-Za-z0-9._-]`, không bắt đầu/kết thúc bằng `.`, không `..`.
 fn safe_dir_name(name: &str) -> bool {
-    !name.is_empty()
+    const RESERVED: [&str; 4] = ["CON", "PRN", "AUX", "NUL"];
+    let stem = name.split('.').next().unwrap_or(name).to_ascii_uppercase();
+    let device = RESERVED.contains(&stem.as_str())
+        || (stem.len() == 4
+            && (stem.starts_with("COM") || stem.starts_with("LPT"))
+            && matches!(stem.as_bytes()[3], b'1'..=b'9'));
+    !device
+        && !name.is_empty()
         && name.len() <= 128
         && name
             .bytes()
@@ -307,6 +335,14 @@ fn safe_dir_name(name: &str) -> bool {
         && !name.starts_with('.')
         && !name.ends_with('.')
         && !name.contains("..")
+}
+
+/// Symlink/junction (reparse point) thì không ghi qua nó.
+async fn is_link(path: &Path) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    tokio::fs::symlink_metadata(path)
+        .await
+        .is_ok_and(|m| m.file_type().is_symlink() || m.file_attributes() & 0x400 != 0)
 }
 
 async fn write_ticket(ticket: &str, inbox: &Path) -> std::io::Result<()> {
@@ -335,8 +371,11 @@ pub async fn deliver_tickets(
         let eligible = safe_dir_name(&p.app_data_id)
             && permissions.iter().any(|x| x.product == p.id)
             && installed(p);
-        let inbox = appdata.join(&p.app_data_id).join("licenses").join("inbox");
-        if eligible && write_ticket(ticket, &inbox).await.is_ok() {
+        let base = appdata.join(&p.app_data_id);
+        let licenses = base.join("licenses");
+        let inbox = licenses.join("inbox");
+        let linked = is_link(&base).await || is_link(&licenses).await || is_link(&inbox).await;
+        if eligible && !linked && write_ticket(ticket, &inbox).await.is_ok() {
             report.delivered.push(p.id.clone());
         } else {
             report.skipped.push(p.id.clone());
@@ -407,7 +446,7 @@ async fn deliver_from_store(
             "success",
             json!({ "products": ids, "files": ids.len() }),
         )
-        .await?;
+        .await;
     }
     Ok(())
 }
@@ -427,7 +466,7 @@ pub async fn sync(
 
 /// Chạy nền: làm mới lúc khởi động rồi mỗi 6 giờ. Không chặn UI, không có phiên thì bỏ qua.
 pub async fn run_background(pool: SqlitePool, appdata: PathBuf) {
-    let (Ok(http), Ok(root)) = (ReqwestPortalHttp::new(), root_key()) else {
+    let (Ok(http), Ok(root)) = (ReqwestPortalHttp::new(DOC_TIMEOUT), root_key()) else {
         return;
     };
     loop {

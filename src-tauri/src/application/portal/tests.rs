@@ -50,6 +50,21 @@ fn ticket_signed_by(root: &SigningKey, perms: &[&str]) -> String {
     )
     .unwrap()
 }
+fn ticket_for(account: &str, perms: &[&str]) -> String {
+    let worker = key(2);
+    issue_ticket(
+        Uuid::from_u128(7),
+        Account {
+            id: account.into(),
+            display_name: "X".into(),
+        },
+        perms.iter().map(|p| p.parse().unwrap()).collect(),
+        now(),
+        &cert(&key(1), &worker),
+        &worker,
+    )
+    .unwrap()
+}
 fn ticket(perms: &[&str]) -> String {
     ticket_signed_by(&key(1), perms)
 }
@@ -104,6 +119,9 @@ impl PortalHttp for Fake {
             .expect("unexpected post")
     }
     async fn get_bytes(&self, _: &str, _: usize) -> Result<Vec<u8>, PortalError> {
+        panic!("catalog must be fetched via get_worker (no redirects)")
+    }
+    async fn get_worker(&self, _: &str, _: usize) -> Result<Vec<u8>, PortalError> {
         self.gets
             .lock()
             .unwrap()
@@ -355,4 +373,99 @@ async fn deliver_skips_unsafe_app_data_ids() {
 #[test]
 fn production_root_key_parses() {
     assert!(root_key().is_ok());
+}
+
+#[tokio::test]
+async fn login_rejects_ticket_for_a_different_account() {
+    let (pool, _d) = pool().await;
+    let tk = ticket_for("bob", &["acc-soft:ledger.read"]);
+    let http = Fake::default().post(Ok((200, json!({ "ticket": tk }))));
+    let err = login(&pool, &http, &root(), "ann", "pw", now())
+        .await
+        .unwrap_err();
+    assert_eq!(code(err), "PORTAL_DOCUMENT_INVALID");
+    assert!(session_ticket(&pool).await.is_none());
+}
+
+/// Giả Worker: trong lúc "đang chờ" phản hồi refresh thì phiên bị đổi.
+struct Racing<'a> {
+    pool: &'a SqlitePool,
+    /// None = đăng xuất; Some(vé) = đăng nhập tài khoản khác.
+    interfere: Option<String>,
+    reply: String,
+}
+impl PortalHttp for Racing<'_> {
+    async fn post_json(&self, _: &str, _: Value) -> Result<(u16, Value), PortalError> {
+        match &self.interfere {
+            None => logout(self.pool).await.unwrap(),
+            Some(t) => {
+                sqlx::query(
+                    "UPDATE portal_session SET ticket = ?, account_id = 'bob' WHERE id = 1",
+                )
+                .bind(t)
+                .execute(self.pool)
+                .await
+                .unwrap();
+            }
+        }
+        Ok((200, json!({ "ticket": self.reply })))
+    }
+    async fn get_bytes(&self, _: &str, _: usize) -> Result<Vec<u8>, PortalError> {
+        unreachable!()
+    }
+    async fn get_worker(&self, _: &str, _: usize) -> Result<Vec<u8>, PortalError> {
+        unreachable!()
+    }
+}
+
+async fn signed_in_as_ann(pool: &SqlitePool) {
+    let tk = ticket(&["acc-soft:ledger.read"]);
+    let http = Fake::default().post(Ok((200, json!({ "ticket": tk }))));
+    login(pool, &http, &root(), "ann", "pw", now())
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn logout_during_in_flight_refresh_stays_signed_out() {
+    let (pool, _d) = pool().await;
+    signed_in_as_ann(&pool).await;
+    let http = Racing {
+        pool: &pool,
+        interfere: None,
+        reply: ticket(&["acc-soft:ledger.read"]),
+    };
+    refresh(&pool, &http, &root(), now()).await.unwrap();
+    assert!(session_ticket(&pool).await.is_none());
+}
+
+#[tokio::test]
+async fn login_as_other_account_during_refresh_keeps_the_new_account() {
+    let (pool, _d) = pool().await;
+    signed_in_as_ann(&pool).await;
+    let bob = ticket_for("bob", &["acc-soft:ledger.read"]);
+    let http = Racing {
+        pool: &pool,
+        interfere: Some(bob.clone()),
+        reply: ticket(&["acc-soft:ledger.read"]),
+    };
+    refresh(&pool, &http, &root(), now()).await.unwrap();
+    assert_eq!(session_ticket(&pool).await.unwrap(), bob);
+}
+
+#[tokio::test]
+async fn deliver_skips_symlinked_inbox_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let outside = dir.path().join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    let appdata = dir.path().join("Roaming");
+    std::fs::create_dir(&appdata).unwrap();
+    if std::os::windows::fs::symlink_dir(&outside, appdata.join("com.x.y")).is_err() {
+        return; // không có quyền tạo symlink trên máy này
+    }
+    let tk = ticket(&["acc-soft:ledger.read"]);
+    let cat = catalog(vec![product("acc-soft", "com.x.y")]);
+    let report = deliver_tickets(&tk, &perms(&tk), &cat, &appdata, |_| true).await;
+    assert!(report.delivered.is_empty());
+    assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
 }

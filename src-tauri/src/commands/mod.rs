@@ -22,7 +22,7 @@ use crate::{
         },
     },
     error::{AppError, AppErrorDto, CommandResult, PortalError},
-    infrastructure::portal_http::ReqwestPortalHttp,
+    infrastructure::portal_http::{ReqwestPortalHttp, DOC_TIMEOUT},
     state::AppState,
 };
 use serde::{Deserialize, Serialize};
@@ -747,7 +747,7 @@ pub async fn portal_login(
     password: String,
 ) -> CommandResult<portal::PortalView> {
     let root = portal::root_key()?;
-    let http = ReqwestPortalHttp::new().map_err(AppError::from)?;
+    let http = ReqwestPortalHttp::new(DOC_TIMEOUT).map_err(AppError::from)?;
     let now = chrono::Utc::now();
     portal::login(&state.pool, &http, &root, &account_id, &password, now).await?;
     portal::publish(&state.pool, &http, &root, &portal_appdata()?, now).await;
@@ -765,7 +765,7 @@ pub async fn portal_logout(state: State<'_, AppState>) -> CommandResult<portal::
 #[tauri::command]
 pub async fn portal_refresh(state: State<'_, AppState>) -> CommandResult<portal::PortalView> {
     let root = portal::root_key()?;
-    let http = ReqwestPortalHttp::new().map_err(AppError::from)?;
+    let http = ReqwestPortalHttp::new(DOC_TIMEOUT).map_err(AppError::from)?;
     let result = portal::sync(&state.pool, &http, &root, &portal_appdata()?).await;
     // Mất mạng không phải lỗi hiển thị: giữ phiên + danh mục đã lưu; các lỗi khác báo lên UI.
     match result {
