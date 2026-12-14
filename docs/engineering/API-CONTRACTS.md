@@ -67,6 +67,17 @@ Implementation dùng **snake_case** cho Tauri command name. Tên dotted trong de
 
 `update_preview` **không gọi network và không thực thi**: chỉ trả argv cố định (`commandPreview`) và `blockers`. `update_prepare` bắt `consent=true` trong request; tải xuống staging + verify SHA-256/Authenticode. `update_execute` bắt `consent=true` lần hai, kiểm tra lại provider grant và adoption record active, rồi mới chạy installer. `provider_run_cli` (IPC công khai) từ chối `msiexec.exe`/`powershell.exe` — installer chỉ đi qua pipeline có consent.
 
+### 2.1b Portal (CR-020, ADR-0010)
+
+| Command | Input | Output | Context |
+|---|---|---|---|
+| `portal_status` | — | `PortalView` | Portal |
+| `portal_login` | `accountId: string, password: string` | `PortalView` | Portal |
+| `portal_logout` | — | `PortalView` | Portal |
+| `portal_refresh` | — | `PortalView` | Portal |
+
+`PortalView = { accountId?, displayName?, expiresAt?, products: ProductView[] }`; `ProductView = { id, displayName, installedVersion?, latestVersion?, canInstall, canUpdate, canOpen }`. `portal_login`/`portal_refresh` gọi mạng tới URL Worker cố định rồi ghi vé vào hộp thư app đã cài; `portal_logout` chỉ xóa phiên PSH (không xóa vé đã giao). Lỗi trả mã `PORTAL_*` (xem ERROR-CATALOG §8).
+
 ### 2.2 Còn lại (M4–M7, chưa đăng ký command)
 
 `catalog.search`, `catalog.getPackage`, `catalog.listReleases`, `catalog.addRepository`, `storage.previewMigration`, `analytics.clearHistory`, `profile.export/previewImport/import`. `updater.check` được thay bằng `version_check`; `updater.queue/confirm/cancel` được thay bằng `update_preview/prepare/execute/cancel` ở M4. Chưa có `update://progress` (hiện UI chạy prepare/execute đồng bộ và cập nhật job qua kết quả trả về).

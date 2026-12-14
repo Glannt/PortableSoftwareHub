@@ -32,6 +32,9 @@ walkdir = "2"
 sha2 = "0.10"
 tauri-plugin-dialog = { version = "2.8.4", default-features = false }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+license-format = { git = "https://github.com/Glannt/portal-kit.git", tag = "license-format-v0.1.0" }
+ed25519-dalek = "3"
+base64 = "0.22"
 
 [dev-dependencies]
 tempfile = "3"

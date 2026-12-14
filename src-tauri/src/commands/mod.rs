@@ -1,6 +1,6 @@
 use crate::infrastructure::provider::process::{ProcessRequest, ProcessResult};
 use crate::{
-    application::{catalog, health, provider, scanner, storage, update},
+    application::{catalog, health, portal, provider, scanner, storage, update},
     config::{save, ProviderConfig, ScanConfig, StorageRoots, WebUrlMapping},
     domain::{
         adoption::{AdoptRequest, AdoptionPreviewDto, AdoptionRecordDto, VersionCheckDto},
@@ -21,7 +21,8 @@ use crate::{
             UpdatePreviewDto,
         },
     },
-    error::{AppError, AppErrorDto, CommandResult},
+    error::{AppError, AppErrorDto, CommandResult, PortalError},
+    infrastructure::portal_http::ReqwestPortalHttp,
     state::AppState,
 };
 use serde::{Deserialize, Serialize};
@@ -727,4 +728,49 @@ pub async fn version_check_web(
     provider::check_version_web(&state.pool, &config, &installation_id, &cancel)
         .await
         .map_err(Into::into)
+}
+
+fn portal_appdata() -> Result<std::path::PathBuf, AppError> {
+    dirs::data_dir().ok_or_else(|| AppError::Config("không xác định được thư mục AppData".into()))
+}
+
+#[tauri::command]
+pub async fn portal_status(state: State<'_, AppState>) -> CommandResult<portal::PortalView> {
+    let root = portal::root_key()?;
+    Ok(portal::view(&state.pool, &root, chrono::Utc::now()).await?)
+}
+
+#[tauri::command]
+pub async fn portal_login(
+    state: State<'_, AppState>,
+    account_id: String,
+    password: String,
+) -> CommandResult<portal::PortalView> {
+    let root = portal::root_key()?;
+    let http = ReqwestPortalHttp::new().map_err(AppError::from)?;
+    let now = chrono::Utc::now();
+    portal::login(&state.pool, &http, &root, &account_id, &password, now).await?;
+    portal::publish(&state.pool, &http, &root, &portal_appdata()?, now).await;
+    Ok(portal::view(&state.pool, &root, now).await?)
+}
+
+/// Chỉ xóa phiên PSH; vé đã giao cho app giữ nguyên (app tự đăng xuất riêng).
+#[tauri::command]
+pub async fn portal_logout(state: State<'_, AppState>) -> CommandResult<portal::PortalView> {
+    let root = portal::root_key()?;
+    portal::logout(&state.pool).await?;
+    Ok(portal::view(&state.pool, &root, chrono::Utc::now()).await?)
+}
+
+#[tauri::command]
+pub async fn portal_refresh(state: State<'_, AppState>) -> CommandResult<portal::PortalView> {
+    let root = portal::root_key()?;
+    let http = ReqwestPortalHttp::new().map_err(AppError::from)?;
+    let result = portal::sync(&state.pool, &http, &root, &portal_appdata()?).await;
+    // Mất mạng không phải lỗi hiển thị: giữ phiên + danh mục đã lưu; các lỗi khác báo lên UI.
+    match result {
+        Ok(()) | Err(AppError::Portal(PortalError::NetworkUnavailable)) => {}
+        Err(e) => return Err(e.into()),
+    }
+    Ok(portal::view(&state.pool, &root, chrono::Utc::now()).await?)
 }

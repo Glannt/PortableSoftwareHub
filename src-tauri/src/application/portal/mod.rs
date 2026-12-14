@@ -1,0 +1,442 @@
+//! Đăng nhập Worker một lần, giữ phiên, lấy danh mục ký và giao vé vào hộp thư app (ADR-0010).
+//! Mật khẩu không lưu/log; vé không vào log/audit. Mọi tài liệu qua `license-format`.
+use crate::{
+    domain::{ids::new_id, time::now_millis},
+    error::{AppError, AppResult, PortalError},
+    infrastructure::portal_http::{PortalHttp, ReqwestPortalHttp, WORKER_URL},
+};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use chrono::{DateTime, Utc};
+use ed25519_dalek::VerifyingKey;
+use license_format::{
+    verify_catalog, verify_ticket_any_product, Catalog, LicenseError, Permission, Product,
+    ProductId, TICKET_TTL,
+};
+use serde::Serialize;
+use serde_json::{json, Value};
+use sqlx::SqlitePool;
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+/// Khóa công khai gốc (base64url) — đổi khóa cần phát hành bản PSH mới.
+const ROOT_KEY: &str = "TiT12bqbjQfKLVF86fw7qrHnpTOT1i90CPjtHK8UUQg";
+/// Làm mới vé nền mỗi 6 giờ (như acc-soft).
+pub const REFRESH_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
+const MAX_CATALOG_BYTES: usize = 4 * 1024 * 1024;
+/// Một tệp cố định do PSH sở hữu: giao lại thì ghi đè, hộp thư không phình ra.
+const TICKET_FILE: &str = "psh-portal.key";
+
+pub fn root_key() -> AppResult<VerifyingKey> {
+    URL_SAFE_NO_PAD
+        .decode(ROOT_KEY)
+        .ok()
+        .and_then(|b| <[u8; 32]>::try_from(b).ok())
+        .and_then(|b| VerifyingKey::from_bytes(&b).ok())
+        .ok_or_else(|| AppError::Config("khóa gốc portal không hợp lệ".into()))
+}
+
+/// Kết quả giao vé; `skipped` gồm sản phẩm chưa cài, vé không có permission, tên thư mục không an toàn.
+#[derive(Debug, Default)]
+pub struct DeliveryReport {
+    pub delivered: Vec<ProductId>,
+    pub skipped: Vec<ProductId>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProductView {
+    pub id: String,
+    pub display_name: String,
+    pub installed_version: Option<String>,
+    pub latest_version: Option<String>,
+    pub can_install: bool,
+    pub can_update: bool,
+    pub can_open: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PortalView {
+    pub account_id: Option<String>,
+    pub display_name: Option<String>,
+    pub expires_at: Option<String>,
+    pub products: Vec<ProductView>,
+}
+
+fn invalid(e: LicenseError) -> PortalError {
+    PortalError::DocumentInvalid(e.code().into())
+}
+
+async fn audit(
+    pool: &SqlitePool,
+    event_type: &str,
+    actor: &str,
+    target_id: &str,
+    status: &str,
+    metadata: Value,
+) -> AppResult<()> {
+    sqlx::query(
+        "INSERT INTO audit_events \
+         (id, event_type, actor, target_type, target_id, action, status, metadata_json, created_at) \
+         VALUES (?, ?, ?, 'portal', ?, ?, ?, ?, ?)",
+    )
+    .bind(new_id())
+    .bind(event_type)
+    .bind(actor)
+    .bind(target_id)
+    .bind(event_type.trim_start_matches("portal."))
+    .bind(status)
+    .bind(metadata.to_string())
+    .bind(now_millis())
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Kiểm vé nhận từ Worker và lưu thành phiên duy nhất. Trả id tài khoản đã ký trong vé.
+async fn accept_ticket(
+    pool: &SqlitePool,
+    ticket: &str,
+    root: &VerifyingKey,
+    now: DateTime<Utc>,
+) -> AppResult<String> {
+    let verified = verify_ticket_any_product(ticket, root, now).map_err(invalid)?;
+    if verified.expired {
+        return Err(PortalError::DocumentInvalid("vé đã hết hạn".into()).into());
+    }
+    sqlx::query(
+        "INSERT INTO portal_session (id, ticket, account_id, received_at) VALUES (1, ?, ?, ?) \
+         ON CONFLICT(id) DO UPDATE SET ticket = excluded.ticket, \
+         account_id = excluded.account_id, received_at = excluded.received_at",
+    )
+    .bind(ticket)
+    .bind(&verified.account.id)
+    .bind(now.to_rfc3339())
+    .execute(pool)
+    .await?;
+    Ok(verified.account.id)
+}
+
+fn ticket_from_body(body: &Value) -> Result<String, PortalError> {
+    body.get("ticket")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| PortalError::DocumentInvalid("thiếu vé".into()))
+}
+
+pub async fn login(
+    pool: &SqlitePool,
+    http: &impl PortalHttp,
+    root: &VerifyingKey,
+    account_id: &str,
+    password: &str,
+    now: DateTime<Utc>,
+) -> AppResult<()> {
+    let body = json!({ "accountId": account_id, "password": password });
+    let outcome = async {
+        let (status, body) = http.post_json("/v1/login", body).await?;
+        match status {
+            200 => Ok(ticket_from_body(&body)?),
+            401 => Err(PortalError::LoginFailed),
+            429 => Err(PortalError::LoginLocked),
+            403 => Err(PortalError::AccountBlocked),
+            _ => Err(PortalError::NetworkUnavailable),
+        }
+    }
+    .await;
+    let result = match outcome {
+        Ok(ticket) => accept_ticket(pool, &ticket, root, now).await,
+        Err(e) => Err(e.into()),
+    };
+    let (status, metadata) = match &result {
+        Ok(_) => ("success", json!({})),
+        Err(e) => ("failure", json!({ "code": e.code() })),
+    };
+    audit(pool, "portal.login", "user", account_id, status, metadata).await?;
+    result.map(|_| ())
+}
+
+async fn load_session(pool: &SqlitePool) -> AppResult<Option<String>> {
+    Ok(
+        sqlx::query_scalar("SELECT ticket FROM portal_session WHERE id = 1")
+            .fetch_optional(pool)
+            .await?,
+    )
+}
+
+pub async fn logout(pool: &SqlitePool) -> AppResult<()> {
+    sqlx::query("DELETE FROM portal_session WHERE id = 1")
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Đổi vé hiện có lấy vé mới. 403 → xóa phiên (tài khoản bị chặn); 401 → xóa phiên (vé không còn
+/// hiệu lực); mất mạng → giữ phiên và danh mục đã lưu.
+pub async fn refresh(
+    pool: &SqlitePool,
+    http: &impl PortalHttp,
+    root: &VerifyingKey,
+    now: DateTime<Utc>,
+) -> AppResult<()> {
+    let ticket = load_session(pool).await?.ok_or(PortalError::SignedOut)?;
+    let result = async {
+        let (status, body) = http
+            .post_json("/v1/refresh", json!({ "ticket": ticket }))
+            .await?;
+        match status {
+            200 => {
+                let new_ticket = ticket_from_body(&body)?;
+                Ok(accept_ticket(pool, &new_ticket, root, now).await?)
+            }
+            403 => Err(AppError::from(PortalError::AccountBlocked)),
+            401 => Err(PortalError::SignedOut.into()),
+            429 => Err(PortalError::LoginLocked.into()),
+            _ => Err(PortalError::NetworkUnavailable.into()),
+        }
+    }
+    .await;
+    match &result {
+        Ok(account) => {
+            audit(
+                pool,
+                "portal.refresh",
+                "system",
+                account,
+                "success",
+                json!({}),
+            )
+            .await?
+        }
+        Err(e) => {
+            if matches!(
+                e,
+                AppError::Portal(PortalError::AccountBlocked | PortalError::SignedOut)
+            ) {
+                logout(pool).await?;
+            }
+            audit(
+                pool,
+                "portal.refresh",
+                "system",
+                "-",
+                "failure",
+                json!({ "code": e.code() }),
+            )
+            .await?;
+        }
+    }
+    result.map(|_| ())
+}
+
+/// Tải danh mục, kiểm chữ ký rồi mới thay bản lưu; lỗi thì giữ bản cũ.
+pub async fn fetch_catalog(
+    pool: &SqlitePool,
+    http: &impl PortalHttp,
+    root: &VerifyingKey,
+) -> AppResult<()> {
+    let bytes = http
+        .get_bytes(&format!("{WORKER_URL}/v1/catalog"), MAX_CATALOG_BYTES)
+        .await?;
+    if bytes.len() > MAX_CATALOG_BYTES {
+        return Err(PortalError::DocumentInvalid("danh mục quá lớn".into()).into());
+    }
+    verify_catalog(&bytes, root).map_err(invalid)?;
+    let json = String::from_utf8(bytes)
+        .map_err(|_| PortalError::DocumentInvalid("danh mục không phải UTF-8".into()))?;
+    sqlx::query(
+        "INSERT INTO portal_catalog (id, json, fetched_at) VALUES (1, ?, ?) \
+         ON CONFLICT(id) DO UPDATE SET json = excluded.json, fetched_at = excluded.fetched_at",
+    )
+    .bind(json)
+    .bind(Utc::now().to_rfc3339())
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Danh mục đã lưu, kiểm lại chữ ký mỗi lần đọc (không tin DB).
+async fn load_catalog(pool: &SqlitePool, root: &VerifyingKey) -> AppResult<Option<Catalog>> {
+    let json: Option<String> = sqlx::query_scalar("SELECT json FROM portal_catalog WHERE id = 1")
+        .fetch_optional(pool)
+        .await?;
+    Ok(json.and_then(|j| verify_catalog(j.as_bytes(), root).ok()))
+}
+
+pub async fn view(
+    pool: &SqlitePool,
+    root: &VerifyingKey,
+    now: DateTime<Utc>,
+) -> AppResult<PortalView> {
+    let mut view = PortalView::default();
+    if let Some(ticket) = load_session(pool).await? {
+        if let Ok(t) = verify_ticket_any_product(&ticket, root, now) {
+            view.account_id = Some(t.account.id);
+            view.display_name = Some(t.account.display_name);
+            view.expires_at = Some((t.issued_at + TICKET_TTL).to_rfc3339());
+        }
+    }
+    if let Some(catalog) = load_catalog(pool, root).await? {
+        view.products = catalog
+            .products
+            .into_iter()
+            .map(|p| ProductView {
+                id: p.id.to_string(),
+                display_name: p.display_name,
+                installed_version: None,
+                latest_version: None,
+                can_install: false,
+                can_update: false,
+                can_open: false,
+            })
+            .collect();
+    }
+    Ok(view)
+}
+
+/// `appDataId` đi vào đường dẫn: chỉ nhận `[A-Za-z0-9._-]`, không bắt đầu/kết thúc bằng `.`, không `..`.
+fn safe_dir_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 128
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        && !name.starts_with('.')
+        && !name.ends_with('.')
+        && !name.contains("..")
+}
+
+async fn write_ticket(ticket: &str, inbox: &Path) -> std::io::Result<()> {
+    tokio::fs::create_dir_all(inbox).await?;
+    // Ghi `.tmp` rồi đổi tên để app không đọc tệp dở.
+    let tmp = inbox.join(format!("{}.tmp", new_id()));
+    tokio::fs::write(&tmp, ticket).await?;
+    if let Err(e) = tokio::fs::rename(&tmp, inbox.join(TICKET_FILE)).await {
+        let _ = tokio::fs::remove_file(&tmp).await;
+        return Err(e);
+    }
+    Ok(())
+}
+
+/// Ghi vé (đã được người gọi kiểm chữ ký; `permissions` lấy từ chính vé đó) vào
+/// `<appdata>\<appDataId>\licenses\inbox\` của mọi sản phẩm đã cài mà vé có permission.
+pub async fn deliver_tickets(
+    ticket: &str,
+    permissions: &BTreeSet<Permission>,
+    catalog: &Catalog,
+    appdata: &Path,
+    installed: impl Fn(&Product) -> bool,
+) -> DeliveryReport {
+    let mut report = DeliveryReport::default();
+    for p in &catalog.products {
+        let eligible = safe_dir_name(&p.app_data_id)
+            && permissions.iter().any(|x| x.product == p.id)
+            && installed(p);
+        let inbox = appdata.join(&p.app_data_id).join("licenses").join("inbox");
+        if eligible && write_ticket(ticket, &inbox).await.is_ok() {
+            report.delivered.push(p.id.clone());
+        } else {
+            report.skipped.push(p.id.clone());
+        }
+    }
+    report
+}
+
+/// Sản phẩm coi là đã cài khi có khóa Uninstall tên bằng tên hiển thị trong danh mục.
+fn is_installed(product: &Product) -> bool {
+    use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+    let name = &product.display_name;
+    !name.contains(['\\', '/'])
+        && RegKey::predef(HKEY_CURRENT_USER)
+            .open_subkey(format!(
+                r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{name}"
+            ))
+            .is_ok()
+}
+
+/// Sau đăng nhập/làm mới thành công: tải lại danh mục (lỗi thì dùng bản lưu) rồi giao vé.
+/// Không bao giờ làm hỏng thao tác gọi nó; lỗi chỉ ghi mã vào log.
+pub async fn publish(
+    pool: &SqlitePool,
+    http: &impl PortalHttp,
+    root: &VerifyingKey,
+    appdata: &Path,
+    now: DateTime<Utc>,
+) {
+    if let Err(e) = fetch_catalog(pool, http, root).await {
+        tracing::warn!(code = e.code(), "portal catalog fetch failed");
+    }
+    if let Err(e) = deliver_from_store(pool, root, appdata, now).await {
+        tracing::warn!(code = e.code(), "portal ticket delivery failed");
+    }
+}
+
+async fn deliver_from_store(
+    pool: &SqlitePool,
+    root: &VerifyingKey,
+    appdata: &Path,
+    now: DateTime<Utc>,
+) -> AppResult<()> {
+    let Some(ticket) = load_session(pool).await? else {
+        return Ok(());
+    };
+    let Some(catalog) = load_catalog(pool, root).await? else {
+        return Ok(());
+    };
+    let verified = verify_ticket_any_product(&ticket, root, now)
+        .map_err(invalid)
+        .map_err(AppError::from)?;
+    let report = deliver_tickets(
+        &ticket,
+        &verified.permissions,
+        &catalog,
+        appdata,
+        is_installed,
+    )
+    .await;
+    if !report.delivered.is_empty() {
+        let ids: Vec<String> = report.delivered.iter().map(ToString::to_string).collect();
+        audit(
+            pool,
+            "portal.deliver",
+            "system",
+            &verified.account.id,
+            "success",
+            json!({ "products": ids, "files": ids.len() }),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// Làm mới vé rồi giao lại (dùng cho nền và nút làm mới).
+pub async fn sync(
+    pool: &SqlitePool,
+    http: &impl PortalHttp,
+    root: &VerifyingKey,
+    appdata: &Path,
+) -> AppResult<()> {
+    let now = Utc::now();
+    refresh(pool, http, root, now).await?;
+    publish(pool, http, root, appdata, now).await;
+    Ok(())
+}
+
+/// Chạy nền: làm mới lúc khởi động rồi mỗi 6 giờ. Không chặn UI, không có phiên thì bỏ qua.
+pub async fn run_background(pool: SqlitePool, appdata: PathBuf) {
+    let (Ok(http), Ok(root)) = (ReqwestPortalHttp::new(), root_key()) else {
+        return;
+    };
+    loop {
+        if let Err(e) = sync(&pool, &http, &root, &appdata).await {
+            tracing::info!(code = e.code(), "portal background refresh skipped");
+        }
+        tokio::time::sleep(REFRESH_INTERVAL).await;
+    }
+}
+
+#[cfg(test)]
+mod tests;

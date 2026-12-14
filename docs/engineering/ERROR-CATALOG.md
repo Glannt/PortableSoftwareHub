@@ -71,3 +71,16 @@ Mọi lỗi qua IPC có `code`, `message`, `retryable`, `details?`. Code dạng 
 - Mọi `E-PROC-*`, `E-SEC-*`, `E-ADP-004` phải có `AuditEvent` tương ứng.
 - M3 bổ sung event audit: `provider.capability.granted/revoked`, `adoption.granted/revoked`, `adoption.consent.denied`, `process.denied/executed/failed`.
 - `provider://error` chỉ mang `{ providerId, code, operation }`; UI map thành `AppErrorDto` để hiển thị, không lấy stdout/stderr từ event.
+
+## 8. Portal (CR-020, ADR-0010)
+
+Ngoại lệ về format: lỗi portal dùng mã chữ `PORTAL_*` (ổn định, khớp mã Worker/CR-020). Message trung tính, không chứa vé/mật khẩu.
+
+| Code | Message (gợi ý) | Retryable | Recovery |
+|---|---|---|---|
+| `PORTAL_LOGIN_FAILED` | Sai tài khoản hoặc mật khẩu | Không | Nhập lại |
+| `PORTAL_LOGIN_LOCKED` | Đăng nhập tạm thời bị khóa | Không | Thử lại sau |
+| `PORTAL_ACCOUNT_BLOCKED` | Tài khoản đã bị chặn | Không | Làm mới 403 → xóa phiên PSH; liên hệ quản trị |
+| `PORTAL_NETWORK_UNAVAILABLE` | Không kết nối được máy chủ cấp phép | Có | Giữ phiên + danh mục đã lưu, thử lại sau |
+| `PORTAL_DOCUMENT_INVALID` | Danh mục/vé không qua kiểm chữ ký hoặc quá lớn | Không | Không lưu, giữ bản lưu cũ |
+| `PORTAL_SIGNED_OUT` | Chưa đăng nhập | Không | Đăng nhập |

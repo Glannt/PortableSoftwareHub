@@ -37,6 +37,8 @@ pub enum AppError {
     AdoptionCapability(String),
     #[error("confidence thấp, không thể Adopt: {0}")]
     AdoptionConfidence(String),
+    #[error(transparent)]
+    Portal(#[from] PortalError),
 }
 
 impl AppError {
@@ -59,14 +61,49 @@ impl AppError {
             Self::AdoptionConsent => "E-ADP-004",
             Self::AdoptionCapability(_) => "E-ADP-003",
             Self::AdoptionConfidence(_) => "E-ADP-001",
+            Self::Portal(e) => e.code(),
         }
     }
 
     pub fn retryable(&self) -> bool {
         matches!(
             self,
-            Self::Database(_) | Self::Io(_) | Self::Provider(_) | Self::ProcessTimeout
+            Self::Database(_)
+                | Self::Io(_)
+                | Self::Provider(_)
+                | Self::ProcessTimeout
+                | Self::Portal(PortalError::NetworkUnavailable)
         )
+    }
+}
+
+/// Lỗi của cổng Worker (ADR-0010). Thông điệp trung tính, không chứa vé/mật khẩu.
+#[derive(Debug, Error)]
+pub enum PortalError {
+    #[error("Sai tài khoản hoặc mật khẩu.")]
+    LoginFailed,
+    #[error("Đăng nhập tạm thời bị khóa. Hãy thử lại sau.")]
+    LoginLocked,
+    #[error("Tài khoản đã bị chặn.")]
+    AccountBlocked,
+    #[error("Không kết nối được máy chủ cấp phép.")]
+    NetworkUnavailable,
+    #[error("Tài liệu từ máy chủ không hợp lệ: {0}")]
+    DocumentInvalid(String),
+    #[error("Chưa đăng nhập.")]
+    SignedOut,
+}
+
+impl PortalError {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::LoginFailed => "PORTAL_LOGIN_FAILED",
+            Self::LoginLocked => "PORTAL_LOGIN_LOCKED",
+            Self::AccountBlocked => "PORTAL_ACCOUNT_BLOCKED",
+            Self::NetworkUnavailable => "PORTAL_NETWORK_UNAVAILABLE",
+            Self::DocumentInvalid(_) => "PORTAL_DOCUMENT_INVALID",
+            Self::SignedOut => "PORTAL_SIGNED_OUT",
+        }
     }
 }
 

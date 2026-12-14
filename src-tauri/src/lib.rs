@@ -31,7 +31,16 @@ pub fn run() {
 
             tracing::info!(?db_path, ?config_path, "backend initialized");
 
+            let portal_pool = pool.clone();
             app.manage(AppState::new(pool, config, config_path, db_path));
+
+            // Làm mới vé Worker ở nền (không chặn khởi động), rồi mỗi 6 giờ.
+            if let Some(appdata) = dirs::data_dir() {
+                tauri::async_runtime::spawn(application::portal::run_background(
+                    portal_pool,
+                    appdata,
+                ));
+            }
 
             // Fallback: nếu WebView không chạy được JS sizing, tự tính kích thước
             // theo work area rồi hiện cửa sổ sau 2s — không để khung ẩn/tràn màn hình.
@@ -96,6 +105,10 @@ pub fn run() {
             commands::adoption_revoke,
             commands::version_check,
             commands::version_check_web,
+            commands::portal_status,
+            commands::portal_login,
+            commands::portal_logout,
+            commands::portal_refresh,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Tauri application");
