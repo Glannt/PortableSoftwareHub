@@ -3,6 +3,7 @@ import {
   AppWindow,
   Compass,
   LayoutDashboard,
+  Package,
   Radar,
   RefreshCw,
   Settings,
@@ -13,6 +14,7 @@ const nav = [
   { to: '/inventory', label: 'Inventory', icon: AppWindow },
   { to: '/scan', label: 'Scanner', icon: Radar },
   { to: '/updates', label: 'Update Center', icon: RefreshCw },
+  { to: '/apps', label: 'Ứng dụng', icon: Package },
   { to: '/discover', label: 'Discover', icon: Compass },
   { to: '/settings', label: 'Settings', icon: Settings },
 ];
