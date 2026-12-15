@@ -1,6 +1,6 @@
 # ADR-0010 — PSH gọi HTTPS tới Worker cấp phép và tải tài liệu ký
 
-- Status: Proposed — chờ owner
+- Status: Accepted — owner chấp nhận 2026-12-15
 - Date: 2026-12-14
 - Liên quan: ADR-0005 (local-first), CR-020, ADR-015 của acc-soft (portal licensing)
 
@@ -17,12 +17,13 @@ CR-020 biến PSH thành launcher: đăng nhập Worker một lần, giữ phiê
 - Phiên (vé) và danh mục đã kiểm lưu trong SQLite (`portal_session`, `portal_catalog`) để mở được khi mất mạng. Đăng xuất chỉ xóa phiên PSH, không xóa vé đã giao cho app.
 - ADR-0005 vẫn áp dụng cho mọi thứ khác (usage tracking opt-in, không gửi dữ liệu).
 
-### Quyết định tạm chốt (liên quan PSH, chờ owner xác nhận)
+### Quyết định đi kèm (owner xác nhận 2026-12-15)
 
 - Authenticode: bộ cài lấy từ manifest đã kiểm chữ ký khóa phát hành chỉ bắt buộc SHA-256 khớp; `NOTSIGNED` không chặn, chữ ký hỏng vẫn chặn. Pipeline cài phần mềm bên thứ ba giữ yêu cầu Authenticode hợp lệ.
 - Bản đã cài và đường dẫn chạy: đọc khóa `HKCU\...\Uninstall\<displayName sản phẩm>`.
-- Giao vé: sau đăng nhập/làm mới, ghi vé vào `%APPDATA%\<appDataId>\licenses\inbox\` của sản phẩm đã cài mà vé có permission; ghi `.tmp` rồi đổi tên `.key`; `appDataId` chỉ nhận `[A-Za-z0-9._-]`.
-- Làm mới vé lúc khởi động (nền) và mỗi 6 giờ.
+- Giao vé: sau đăng nhập/làm mới, ghi vé vào `%APPDATA%\<appDataId>\licenses\inbox\` của sản phẩm đã cài mà vé có permission; ghi `<uuid>.tmp` rồi đổi tên thành tên cố định `psh-portal.key` (mỗi lần làm mới ghi đè, hộp thư không dồn tệp). `appDataId` chỉ nhận `[A-Za-z0-9._-]`, không `..`, không tên thiết bị Windows (`CON`, `COM1`, …); thư mục `<appDataId>`, `licenses` hoặc `inbox` là symlink/junction thì bỏ qua.
+- Làm mới vé lúc khởi động (nền) và mỗi 6 giờ. Worker trả 403 → xóa phiên PSH (`PORTAL_ACCOUNT_BLOCKED`); 401 → xóa phiên PSH (`PORTAL_SIGNED_OUT`), người dùng đăng nhập lại.
+- Ghi phiên khi làm mới chỉ áp dụng nếu vé đã gửi vẫn là vé hiện tại: đăng xuất hoặc đăng nhập tài khoản khác trong lúc chờ Worker không bị ghi đè. Vé từ đăng nhập phải thuộc đúng `accountId` đã gõ.
 
 ## Consequences
 
