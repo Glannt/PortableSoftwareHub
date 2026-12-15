@@ -287,31 +287,52 @@ async fn load_catalog(pool: &SqlitePool, root: &VerifyingKey) -> AppResult<Optio
     Ok(json.and_then(|j| verify_catalog(j.as_bytes(), root).ok()))
 }
 
+/// Không gọi mạng: bản mới nhất lấy từ `latest` (điền khi đăng nhập/làm mới), bản đã cài từ `host`.
 pub async fn view(
     pool: &SqlitePool,
     root: &VerifyingKey,
     now: DateTime<Utc>,
+    host: &impl AppHost,
+    latest: &LatestCache,
 ) -> AppResult<PortalView> {
     let mut view = PortalView::default();
+    let mut permissions = BTreeSet::new();
     if let Some(ticket) = load_session(pool).await? {
         if let Ok(t) = verify_ticket_any_product(&ticket, root, now) {
             view.account_id = Some(t.account.id);
             view.display_name = Some(t.account.display_name);
             view.expires_at = Some((t.issued_at + TICKET_TTL).to_rfc3339());
+            if !t.expired {
+                permissions = t.permissions;
+            }
         }
     }
     if let Some(catalog) = load_catalog(pool, root).await? {
+        let latest = latest.lock().expect("latest cache poisoned").clone();
         view.products = catalog
             .products
             .into_iter()
-            .map(|p| ProductView {
-                id: p.id.to_string(),
-                display_name: p.display_name,
-                installed_version: None,
-                latest_version: None,
-                can_install: false,
-                can_update: false,
-                can_open: false,
+            .map(|p| {
+                let installed = host.installed_app(&p.display_name);
+                let newest = latest.get(&p.id.to_string());
+                let allowed = permissions.iter().any(|x| x.product == p.id);
+                let installable = allowed && newest.is_some_and(|l| l.has_asset);
+                ProductView {
+                    can_install: installed.is_none() && installable,
+                    can_update: installable
+                        && installed
+                            .as_ref()
+                            .zip(newest)
+                            .is_some_and(|(i, l)| i.version != l.version),
+                    can_open: installed
+                        .as_ref()
+                        .and_then(|i| i.exe.as_ref())
+                        .is_some_and(|e| e.is_file()),
+                    installed_version: installed.map(|i| i.version),
+                    latest_version: newest.map(|l| l.version.clone()),
+                    id: p.id.to_string(),
+                    display_name: p.display_name,
+                }
             })
             .collect();
     }
@@ -386,14 +407,7 @@ pub async fn deliver_tickets(
 
 /// Sản phẩm coi là đã cài khi có khóa Uninstall tên bằng tên hiển thị trong danh mục.
 fn is_installed(product: &Product) -> bool {
-    use winreg::{enums::HKEY_CURRENT_USER, RegKey};
-    let name = &product.display_name;
-    !name.contains(['\\', '/'])
-        && RegKey::predef(HKEY_CURRENT_USER)
-            .open_subkey(format!(
-                r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{name}"
-            ))
-            .is_ok()
+    installed_app(UNINSTALL_KEY, &product.display_name).is_some()
 }
 
 /// Sau đăng nhập/làm mới thành công: tải lại danh mục (lỗi thì dùng bản lưu) rồi giao vé.
@@ -465,7 +479,7 @@ pub async fn sync(
 }
 
 /// Chạy nền: làm mới lúc khởi động rồi mỗi 6 giờ. Không chặn UI, không có phiên thì bỏ qua.
-pub async fn run_background(pool: SqlitePool, appdata: PathBuf) {
+pub async fn run_background(pool: SqlitePool, appdata: PathBuf, latest: LatestCache) {
     let (Ok(http), Ok(root)) = (ReqwestPortalHttp::new(DOC_TIMEOUT), root_key()) else {
         return;
     };
@@ -473,9 +487,20 @@ pub async fn run_background(pool: SqlitePool, appdata: PathBuf) {
         if let Err(e) = sync(&pool, &http, &root, &appdata).await {
             tracing::info!(code = e.code(), "portal background refresh skipped");
         }
+        // Không có phiên vẫn tải manifest: danh mục hiện cho cả người chưa đăng nhập.
+        if let Err(e) = refresh_latest(&pool, &http, &root, &latest).await {
+            tracing::info!(code = e.code(), "portal manifest refresh skipped");
+        }
         tokio::time::sleep(REFRESH_INTERVAL).await;
     }
 }
+
+mod install;
+pub use install::{
+    exe_from_display_icon, fetch_manifest, install, installed_app, open, pick_asset,
+    refresh_latest, AppHost, InstalledApp, Latest, LatestCache, WindowsHost,
+    INSTALL_DOWNLOAD_TIMEOUT, UNINSTALL_KEY,
+};
 
 #[cfg(test)]
 mod tests;

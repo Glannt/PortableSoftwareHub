@@ -32,13 +32,16 @@ pub fn run() {
             tracing::info!(?db_path, ?config_path, "backend initialized");
 
             let portal_pool = pool.clone();
-            app.manage(AppState::new(pool, config, config_path, db_path));
+            let state = AppState::new(pool, config, config_path, db_path);
+            let portal_latest = state.portal_latest.clone();
+            app.manage(state);
 
             // Làm mới vé Worker ở nền (không chặn khởi động), rồi mỗi 6 giờ.
             if let Some(appdata) = dirs::data_dir() {
                 tauri::async_runtime::spawn(application::portal::run_background(
                     portal_pool,
                     appdata,
+                    portal_latest,
                 ));
             }
 
@@ -109,6 +112,8 @@ pub fn run() {
             commands::portal_login,
             commands::portal_logout,
             commands::portal_refresh,
+            commands::portal_install,
+            commands::portal_open,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Tauri application");

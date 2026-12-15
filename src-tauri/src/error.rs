@@ -92,6 +92,8 @@ pub enum PortalError {
     DocumentInvalid(String),
     #[error("Chưa đăng nhập.")]
     SignedOut,
+    #[error("Cài đặt không hoàn tất.")]
+    InstallFailed,
 }
 
 impl PortalError {
@@ -103,6 +105,7 @@ impl PortalError {
             Self::NetworkUnavailable => "PORTAL_NETWORK_UNAVAILABLE",
             Self::DocumentInvalid(_) => "PORTAL_DOCUMENT_INVALID",
             Self::SignedOut => "PORTAL_SIGNED_OUT",
+            Self::InstallFailed => "PORTAL_INSTALL_FAILED",
         }
     }
 }

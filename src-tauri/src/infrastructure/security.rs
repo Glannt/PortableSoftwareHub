@@ -40,6 +40,12 @@ pub fn parse_authenticode_output(stdout: &str) -> &'static str {
     }
 }
 
+/// Chính sách Authenticode: `verified` luôn qua; `unsigned` chỉ qua khi tài sản lấy từ manifest đã
+/// kiểm chữ ký khóa phát hành (ADR-0010). Chữ ký hỏng hoặc không đọc được luôn chặn.
+pub fn signature_allowed(status: &str, release_signed: bool) -> bool {
+    status == "verified" || (release_signed && status == "unsigned")
+}
+
 /// Lệnh cố định do Rust dựng — path là file đã tải xuống staging, không phải
 /// script hay arg lấy từ manifest từ xa.
 pub fn signature_probe_request(path: &str, timeout_ms: u64) -> ProcessRequest {
@@ -100,6 +106,15 @@ mod tests {
         assert_eq!(parse_authenticode_output("NOTSIGNED"), "unsigned");
         assert_eq!(parse_authenticode_output("HashMismatch"), "unverified");
         assert_eq!(parse_authenticode_output(""), "unknown");
+    }
+
+    #[test]
+    fn notsigned_passes_only_for_release_signed_assets() {
+        assert!(signature_allowed("verified", false));
+        assert!(!signature_allowed("unsigned", false));
+        assert!(signature_allowed("unsigned", true));
+        assert!(!signature_allowed("unverified", true));
+        assert!(!signature_allowed("unknown", true));
     }
 
     #[test]

@@ -19,6 +19,8 @@ pub struct AppState {
     pub scan_flags: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
     /// Flag huỷ của các lệnh CLI đang chạy, keyed by operation id.
     pub cli_flags: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
+    /// Bản mới nhất theo manifest đã kiểm của từng sản phẩm portal (chỉ trong bộ nhớ).
+    pub portal_latest: crate::application::portal::LatestCache,
 }
 
 impl AppState {
@@ -35,6 +37,7 @@ impl AppState {
             db_path,
             scan_flags: Arc::new(Mutex::new(HashMap::new())),
             cli_flags: Arc::new(Mutex::new(HashMap::new())),
+            portal_latest: Default::default(),
         }
     }
 }

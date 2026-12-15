@@ -730,14 +730,33 @@ pub async fn version_check_web(
         .map_err(Into::into)
 }
 
+async fn portal_host(state: &AppState) -> portal::WindowsHost {
+    portal::WindowsHost {
+        pool: state.pool.clone(),
+        config: state.config.read().await.provider.clone(),
+    }
+}
+
+async fn portal_view(state: &AppState) -> CommandResult<portal::PortalView> {
+    let root = portal::root_key()?;
+    let host = portal_host(state).await;
+    Ok(portal::view(
+        &state.pool,
+        &root,
+        chrono::Utc::now(),
+        &host,
+        &state.portal_latest,
+    )
+    .await?)
+}
+
 fn portal_appdata() -> Result<std::path::PathBuf, AppError> {
     dirs::data_dir().ok_or_else(|| AppError::Config("không xác định được thư mục AppData".into()))
 }
 
 #[tauri::command]
 pub async fn portal_status(state: State<'_, AppState>) -> CommandResult<portal::PortalView> {
-    let root = portal::root_key()?;
-    Ok(portal::view(&state.pool, &root, chrono::Utc::now()).await?)
+    portal_view(&state).await
 }
 
 #[tauri::command]
@@ -751,15 +770,15 @@ pub async fn portal_login(
     let now = chrono::Utc::now();
     portal::login(&state.pool, &http, &root, &account_id, &password, now).await?;
     portal::publish(&state.pool, &http, &root, &portal_appdata()?, now).await;
-    Ok(portal::view(&state.pool, &root, now).await?)
+    portal::refresh_latest(&state.pool, &http, &root, &state.portal_latest).await?;
+    portal_view(&state).await
 }
 
 /// Chỉ xóa phiên PSH; vé đã giao cho app giữ nguyên (app tự đăng xuất riêng).
 #[tauri::command]
 pub async fn portal_logout(state: State<'_, AppState>) -> CommandResult<portal::PortalView> {
-    let root = portal::root_key()?;
     portal::logout(&state.pool).await?;
-    Ok(portal::view(&state.pool, &root, chrono::Utc::now()).await?)
+    portal_view(&state).await
 }
 
 #[tauri::command]
@@ -772,5 +791,40 @@ pub async fn portal_refresh(state: State<'_, AppState>) -> CommandResult<portal:
         Ok(()) | Err(AppError::Portal(PortalError::NetworkUnavailable)) => {}
         Err(e) => return Err(e.into()),
     }
-    Ok(portal::view(&state.pool, &root, chrono::Utc::now()).await?)
+    portal::refresh_latest(&state.pool, &http, &root, &state.portal_latest).await?;
+    portal_view(&state).await
+}
+
+/// Cài mới hoặc cập nhật app từ manifest ký (tải → SHA-256 → Authenticode → `/S` → kiểm bản đã cài).
+#[tauri::command]
+pub async fn portal_install(
+    state: State<'_, AppState>,
+    product_id: String,
+) -> CommandResult<portal::PortalView> {
+    let root = portal::root_key()?;
+    let http = ReqwestPortalHttp::new(portal::INSTALL_DOWNLOAD_TIMEOUT).map_err(AppError::from)?;
+    let host = portal_host(&state).await;
+    let downloads = std::path::PathBuf::from(&state.config.read().await.storage.downloads);
+    let now = chrono::Utc::now();
+    portal::install(
+        &state.pool,
+        &http,
+        &host,
+        &root,
+        &product_id,
+        &downloads.join("staging"),
+        &portal_appdata()?,
+        now,
+    )
+    .await?;
+    portal::refresh_latest(&state.pool, &http, &root, &state.portal_latest).await?;
+    portal_view(&state).await
+}
+
+/// Mở app đã cài (không cần phiên).
+#[tauri::command]
+pub async fn portal_open(state: State<'_, AppState>, product_id: String) -> CommandResult<()> {
+    let root = portal::root_key()?;
+    let host = portal_host(&state).await;
+    Ok(portal::open(&state.pool, &host, &root, &product_id).await?)
 }

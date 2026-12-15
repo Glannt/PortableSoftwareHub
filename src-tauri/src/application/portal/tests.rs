@@ -271,11 +271,13 @@ async fn bad_or_oversized_catalog_keeps_previous_copy() {
 #[tokio::test]
 async fn view_shows_account_and_stored_catalog() {
     let (pool, _d) = pool().await;
-    assert!(view(&pool, &root(), now())
-        .await
-        .unwrap()
-        .account_id
-        .is_none());
+    assert!(
+        view(&pool, &root(), now(), &NoApps, &LatestCache::default())
+            .await
+            .unwrap()
+            .account_id
+            .is_none()
+    );
     let tk = ticket(&["acc-soft:ledger.read"]);
     login(
         &pool,
@@ -297,14 +299,18 @@ async fn view_shows_account_and_stored_catalog() {
     )
     .await
     .unwrap();
-    let v = view(&pool, &root(), now()).await.unwrap();
+    let v = view(&pool, &root(), now(), &NoApps, &LatestCache::default())
+        .await
+        .unwrap();
     assert_eq!(v.account_id.as_deref(), Some("ann"));
     assert_eq!(v.display_name.as_deref(), Some("Ann"));
     assert_eq!(v.expires_at.as_deref(), Some("2026-12-21T00:00:00+00:00"));
     assert_eq!(v.products.len(), 1);
     assert!(!v.products[0].can_open);
     logout(&pool).await.unwrap();
-    let v = view(&pool, &root(), now()).await.unwrap();
+    let v = view(&pool, &root(), now(), &NoApps, &LatestCache::default())
+        .await
+        .unwrap();
     assert!(v.account_id.is_none());
     assert_eq!(v.products.len(), 1, "danh mục vẫn hiện khi đã đăng xuất");
 }
@@ -468,4 +474,21 @@ async fn deliver_skips_symlinked_inbox_path() {
     let report = deliver_tickets(&tk, &perms(&tk), &cat, &appdata, |_| true).await;
     assert!(report.delivered.is_empty());
     assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
+}
+
+/// Máy không cài app nào (view không chạm registry thật).
+struct NoApps;
+impl AppHost for NoApps {
+    fn installed_app(&self, _: &str) -> Option<InstalledApp> {
+        None
+    }
+    async fn signature(&self, _: &Path) -> AppResult<&'static str> {
+        unreachable!()
+    }
+    async fn run_installer(&self, _: Vec<String>) -> AppResult<i64> {
+        unreachable!()
+    }
+    fn launch(&self, _: &Path) -> AppResult<()> {
+        unreachable!()
+    }
 }

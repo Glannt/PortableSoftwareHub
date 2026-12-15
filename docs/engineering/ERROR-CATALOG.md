@@ -82,5 +82,6 @@ Ngoại lệ về format: lỗi portal dùng mã chữ `PORTAL_*` (ổn định,
 | `PORTAL_LOGIN_LOCKED` | Đăng nhập (hoặc làm mới, 429) tạm thời bị khóa | Không | Thử lại sau; làm mới 429 giữ phiên |
 | `PORTAL_ACCOUNT_BLOCKED` | Tài khoản đã bị chặn | Không | Làm mới 403 → xóa phiên PSH; liên hệ quản trị |
 | `PORTAL_NETWORK_UNAVAILABLE` | Không kết nối được máy chủ cấp phép | Có | Giữ phiên + danh mục đã lưu, thử lại sau |
-| `PORTAL_DOCUMENT_INVALID` | Danh mục/vé không qua kiểm chữ ký hoặc quá lớn | Không | Không lưu, giữ bản lưu cũ |
+| `PORTAL_DOCUMENT_INVALID` | Danh mục/manifest/vé không qua kiểm chữ ký hoặc quá lớn; bộ cài lệch SHA-256 hoặc chữ ký Authenticode hỏng | Không | Không lưu, giữ bản lưu cũ |
 | `PORTAL_SIGNED_OUT` | Chưa đăng nhập (kể cả làm mới trả 401: phiên PSH bị xóa) | Không | Đăng nhập |
+| `PORTAL_INSTALL_FAILED` | Cài đặt không hoàn tất (bộ cài thoát khác 0, hoặc sau khi cài không thấy đúng phiên bản trong khóa Uninstall) | Không | Thử lại; tệp tạm đã bị xóa |

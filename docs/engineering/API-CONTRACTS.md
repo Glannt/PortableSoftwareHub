@@ -75,8 +75,10 @@ Implementation dùng **snake_case** cho Tauri command name. Tên dotted trong de
 | `portal_login` | `accountId: string, password: string` | `PortalView` | Portal |
 | `portal_logout` | — | `PortalView` | Portal |
 | `portal_refresh` | — | `PortalView` | Portal |
+| `portal_install` | `productId: string` | `PortalView` | Portal |
+| `portal_open` | `productId: string` | — | Portal |
 
-`PortalView = { accountId?, displayName?, expiresAt?, products: ProductView[] }`; `ProductView = { id, displayName, installedVersion?, latestVersion?, canInstall, canUpdate, canOpen }`. `portal_login`/`portal_refresh` gọi mạng tới URL Worker cố định rồi ghi vé vào hộp thư app đã cài; `portal_logout` chỉ xóa phiên PSH (không xóa vé đã giao). Lỗi trả mã `PORTAL_*` (xem ERROR-CATALOG §8).
+`PortalView = { accountId?, displayName?, expiresAt?, products: ProductView[] }`; `ProductView = { id, displayName, installedVersion?, latestVersion?, canInstall, canUpdate, canOpen }`. `portal_login`/`portal_refresh` gọi mạng tới URL Worker cố định rồi ghi vé vào hộp thư app đã cài; `portal_logout` chỉ xóa phiên PSH (không xóa vé đã giao). `portal_install` cài mới hoặc cập nhật: tải manifest (URL trong danh mục ký, kiểm khóa phát hành), tài sản đầu tiên tên `*-setup.exe`, SHA-256 phải khớp trước khi ghi đĩa, Authenticode `NOTSIGNED` được (tài sản cổng) nhưng chữ ký hỏng thì chặn, chạy `<tệp> /S` qua `run_cli`, rồi khóa `HKCU\…\Uninstall\<displayName>` phải có `DisplayVersion` = bản manifest; xong thì giao vé cho sản phẩm đó. `portal_open` chạy `DisplayIcon` của khóa đó, không đối số, không cần phiên. `latestVersion` chỉ có sau đăng nhập/làm mới (giữ trong bộ nhớ); `canInstall`/`canUpdate` cần vé có permission sản phẩm và manifest có bộ cài; `canUpdate` khi chuỗi phiên bản khác (không suy luận mới/cũ). Lỗi trả mã `PORTAL_*` (xem ERROR-CATALOG §8).
 
 ### 2.2 Còn lại (M4–M7, chưa đăng ký command)
 
