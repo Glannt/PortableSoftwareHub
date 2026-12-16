@@ -4,6 +4,7 @@ import { PillButton } from "../components/button.slint";
 import { TextField } from "../components/text-field.slint";
 import { Section } from "../components/section.slint";
 import { AppTile, ProductItem } from "../components/app-tile.slint";
+import { AppDetail } from "../components/app-detail.slint";
 
 export { ProductItem }
 
@@ -20,6 +21,8 @@ export global Portal {
     in property <int> open-count;
     // Hiện bằng toast ở app.slint; toast tự xóa sau 5 giây.
     in-out property <string> error;
+    // Id sản phẩm đang xem chi tiết; rỗng thì hiện lưới.
+    in-out property <string> detail-id;
     in property <bool> busy;
     // Nối hai chiều với ô mật khẩu; Rust xóa ngay khi gửi.
     in-out property <string> password;
@@ -91,7 +94,21 @@ export component AppsPage inherits VerticalLayout {
         }
     }
 
-    if Portal.signed-in: Section {
+    // Chi tiết lấy từ `products` theo id, nên tự cập nhật sau Cài / Cập nhật / Gỡ.
+    if Portal.signed-in && Portal.detail-id != "": VerticalLayout {
+        for item in Portal.products: VerticalLayout {
+            if item.id == Portal.detail-id: AppDetail {
+                item: item;
+                busy: Portal.busy;
+                back => { Portal.detail-id = ""; }
+                install(id) => { Portal.install(id); }
+                uninstall(id) => { Portal.uninstall(id); }
+                open(id) => { Portal.open(id); }
+            }
+        }
+    }
+
+    if Portal.signed-in && Portal.detail-id == "": Section {
         title: "Ứng dụng của bạn";
 
         if Portal.products.length == 0: Text {
@@ -102,17 +119,18 @@ export component AppsPage inherits VerticalLayout {
 
         grid := Rectangle {
             property <length> gap: 12px;
-            property <int> cols: Math.max(1, Math.floor((self.width + self.gap) / (200px + self.gap)));
-            min-height: Math.ceil(Portal.products.length / self.cols) * (264px + self.gap);
+            property <int> cols: Math.max(1, Math.floor((self.width + self.gap) / (240px + self.gap)));
+            min-height: Math.ceil(Portal.products.length / self.cols) * (200px + self.gap);
 
             for item[i] in Portal.products: AppTile {
-                x: Math.mod(i, grid.cols) * (200px + grid.gap);
-                y: Math.floor(i / grid.cols) * (264px + grid.gap);
+                x: Math.mod(i, grid.cols) * (240px + grid.gap);
+                y: Math.floor(i / grid.cols) * (200px + grid.gap);
                 item: item;
                 busy: Portal.busy;
                 install(id) => { Portal.install(id); }
                 uninstall(id) => { Portal.uninstall(id); }
                 open(id) => { Portal.open(id); }
+                show-detail(id) => { Portal.detail-id = id; }
             }
         }
     }

@@ -101,7 +101,8 @@ export component TitleBar inherits Rectangle {
                     panel := Rectangle {
                         // Mở ra: phóng từ 92% lên 100% và hiện dần, neo ở góc trên phải.
                         property <bool> open;
-                        init => { self.open = true; }
+                        // Bật sau khung đầu: gán trong `init` thì giá trị đầu không bao giờ được vẽ, không có hiệu ứng.
+                        Timer { interval: 16ms; running: !panel.open; triggered => { panel.open = true; } }
                         opacity: self.open ? 1 : 0;
                         transform-scale: self.open ? 1 : 0.92;
                         transform-origin: { x: self.width, y: 0 };

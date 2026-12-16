@@ -14,37 +14,48 @@ export struct ProductItem {
     primary: string,
     secondary-open: bool,
     can-uninstall: bool,
+    // Thư mục chứa tệp chạy đã cài; rỗng khi chưa cài.
+    location: string,
 }
 
-// Thẻ ứng dụng 200×264: ảnh app, tên, phiên bản, nút góc dưới phải, nút gỡ góc trên phải.
+// Thẻ ứng dụng 240×200: thumbnail, tên, rồi phiên bản và nút thao tác cùng một hàng; nút gỡ góc trên phải.
 export component AppTile inherits Rectangle {
     in property <ProductItem> item;
     in property <bool> busy;
     callback install(string);
     callback open(string);
     callback uninstall(string);
+    // Bấm vào thẻ (ngoài các nút): mở trang chi tiết.
+    callback show-detail(string);
     // Đang hỏi xác nhận gỡ.
     property <bool> confirming;
 
-    width: 200px;
-    height: 264px;
+    width: 240px;
+    height: 200px;
     border-radius: 12px;
     background: touch.has-hover ? Theme.glass-fill : transparent;
     border-width: 1px;
     border-color: Theme.glass-border;
     accessible-role: groupbox;
     accessible-label: item.name;
+    accessible-action-default => { root.show-detail(root.item.id); }
 
-    touch := TouchArea { }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.show-detail(root.item.id); }
+    }
 
     VerticalLayout {
         padding: 16px;
         spacing: 8px;
+        alignment: start;
 
         Rectangle {
             width: 96px;
             height: 96px;
             border-radius: 16px;
+            // Cắt icon theo góc bo.
+            clip: true;
             background: root.item.icon.width > 0 ? transparent : Theme.tile-hues[root.item.hue];
 
             if root.item.icon.width > 0: Image {
@@ -69,27 +80,27 @@ export component AppTile inherits Rectangle {
             color: Theme.text;
             font-size: 14px;
             font-weight: 600;
-            wrap: word-wrap;
-            overflow: elide;
-            max-height: 2 * 20px;
-            accessible-role: none;
-        }
-
-        Text {
-            text: root.item.installed != ""
-                ? (root.item.primary == "update" ? "Đã cài \{root.item.installed} · Mới \{root.item.latest}" : "Đã cài \{root.item.installed}")
-                : (root.item.latest != "" ? "Mới \{root.item.latest}" : "");
-            color: Theme.text-muted;
-            font-size: 12px;
+            // Một dòng: thẻ cao cố định, tên dài xem ở trang chi tiết.
             overflow: elide;
             accessible-role: none;
         }
 
-        Rectangle { }
-
+        // Dòng dưới: phiên bản trái, nút thao tác phải, cùng một hàng.
         HorizontalLayout {
-            alignment: end;
             spacing: 6px;
+            height: 30px;
+
+            Text {
+                text: root.item.installed != ""
+                    ? (root.item.primary == "update" ? "Đã cài \{root.item.installed} · Mới \{root.item.latest}" : "Đã cài \{root.item.installed}")
+                    : (root.item.latest != "" ? "Mới \{root.item.latest}" : "");
+                color: Theme.text-muted;
+                font-size: 12px;
+                overflow: elide;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                accessible-role: none;
+            }
 
             if root.item.primary == "update": IconButton {
                 icon: @image-url("../icons/circle-arrow-up.svg");

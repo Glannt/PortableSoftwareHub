@@ -312,3 +312,135 @@ fn theme_tabs_have_labels_and_follow_mode() {
     assert_eq!(selected("Ice-cream"), Some(false));
     assert_eq!(selected("Charcoal"), Some(true));
 }
+
+#[test]
+fn tile_opens_detail_and_back_or_page_change_closes_it() {
+    let app = app();
+    let portal = app.global::<Portal>();
+    portal.set_signed_in(true);
+    portal.set_products(ModelRc::new(VecModel::from(vec![ProductItem {
+        id: "so-cai".into(),
+        name: "Sổ Cái".into(),
+        installed: "0.2.0".into(),
+        latest: "0.2.0".into(),
+        primary: "open".into(),
+        can_uninstall: true,
+        location: r"C:\Apps\So Cai".into(),
+        ..Default::default()
+    }])));
+    app.set_page(1);
+    // Cho `changed page` chạy trước khi mở chi tiết.
+    slint::platform::update_timers_and_animations();
+    let back_button = || {
+        ElementHandle::find_by_accessible_label(&app, "Tất cả ứng dụng")
+            .next()
+            .is_some()
+    };
+    assert!(!back_button());
+
+    ElementHandle::find_by_accessible_label(&app, "Sổ Cái")
+        .find(|e| e.accessible_role() == Some(AccessibleRole::Groupbox))
+        .expect("tile")
+        .invoke_accessible_default_action();
+    assert_eq!(portal.get_detail_id(), "so-cai");
+    assert!(back_button());
+    // Trượt từ phải sang trái: lúc đầu lệch 48px, xong hiệu ứng thì về chỗ.
+    let back_x = || {
+        ElementHandle::find_by_accessible_label(&app, "Tất cả ứng dụng")
+            .next()
+            .unwrap()
+            .absolute_position()
+            .x
+    };
+    let start = back_x();
+    // Một bước để timer bật hiệu ứng, một bước để hiệu ứng chạy xong.
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(20));
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(300));
+    assert!(
+        (start - back_x() - 48.0).abs() < 0.5,
+        "{start} -> {}",
+        back_x()
+    );
+    assert!(has_label(&app, r"C:\Apps\So Cai"));
+    assert!(has_label(&app, "Gỡ"));
+
+    ElementHandle::find_by_accessible_label(&app, "Tất cả ứng dụng")
+        .next()
+        .unwrap()
+        .invoke_accessible_default_action();
+    assert_eq!(portal.get_detail_id(), "");
+
+    portal.set_detail_id("so-cai".into());
+    app.set_page(2);
+    slint::platform::update_timers_and_animations();
+    assert_eq!(portal.get_detail_id(), "");
+}
+
+#[test]
+fn tile_buttons_share_the_version_row_inside_the_card() {
+    let app = app();
+    let portal = app.global::<Portal>();
+    portal.set_signed_in(true);
+    portal.set_products(ModelRc::new(VecModel::from(vec![ProductItem {
+        id: "so-cai".into(),
+        name: "Sổ Cái".into(),
+        primary: "update".into(),
+        secondary_open: true,
+        ..Default::default()
+    }])));
+    portal.set_update_count(1);
+    // Trang chủ (hàng "Có bản cập nhật") và trang Ứng dụng dùng cùng thẻ.
+    for page in [0, 1] {
+        app.set_page(page);
+        slint::platform::update_timers_and_animations();
+        let tile = ElementHandle::find_by_accessible_label(&app, "Sổ Cái")
+            .find(|e| e.accessible_role() == Some(AccessibleRole::Groupbox))
+            .expect("tile");
+        let (pos, size) = (tile.absolute_position(), tile.size());
+        assert_eq!((size.width, size.height), (240.0, 200.0), "page {page}");
+        let mut rows = Vec::new();
+        for label in ["Mở", "Cập nhật lên "] {
+            let button = ElementHandle::find_by_accessible_label(&app, label)
+                .next()
+                .unwrap_or_else(|| panic!("no button {label}"));
+            let (b, bs) = (button.absolute_position(), button.size());
+            // Dưới thumbnail (padding 16 + 96), trong khung thẻ (trừ padding 16).
+            assert!(b.y >= pos.y + 16.0 + 96.0, "page {page} {label}");
+            assert!(
+                b.y + bs.height <= pos.y + size.height - 16.0 + 0.5,
+                "page {page} {label}"
+            );
+            assert!(
+                b.x + bs.width <= pos.x + size.width - 16.0 + 0.5,
+                "page {page} {label}"
+            );
+            rows.push(b.y + bs.height / 2.0);
+        }
+        assert!((rows[0] - rows[1]).abs() < 0.5, "page {page}: {rows:?}");
+    }
+}
+
+#[test]
+fn home_tile_opens_detail_on_apps_page() {
+    let app = app();
+    let portal = app.global::<Portal>();
+    portal.set_signed_in(true);
+    portal.set_products(ModelRc::new(VecModel::from(vec![ProductItem {
+        id: "so-cai".into(),
+        name: "Sổ Cái".into(),
+        primary: "open".into(),
+        ..Default::default()
+    }])));
+    portal.set_open_count(1);
+    app.set_page(0);
+    slint::platform::update_timers_and_animations();
+
+    ElementHandle::find_by_accessible_label(&app, "Sổ Cái")
+        .find(|e| e.accessible_role() == Some(AccessibleRole::Groupbox))
+        .expect("home tile")
+        .invoke_accessible_default_action();
+    // `changed page` chạy ở lần cập nhật kế tiếp và không được xóa chi tiết vừa mở.
+    slint::platform::update_timers_and_animations();
+    assert_eq!(app.get_page(), 1);
+    assert_eq!(portal.get_detail_id(), "so-cai");
+}

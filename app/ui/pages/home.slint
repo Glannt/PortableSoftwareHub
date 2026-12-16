@@ -40,18 +40,25 @@ component InfoRow inherits HorizontalLayout {
 // Hàng thẻ cuộn ngang; `kind` là Portal.products[].primary cần hiện.
 component TileRow inherits Flickable {
     in property <string> kind;
-    height: 264px;
+    // Bấm thẻ: mở chi tiết app ở trang Ứng dụng.
+    callback show-detail(string);
+    // Cao bằng thẻ (AppTile 240×200), mỗi ô rộng thêm 12px làm khoảng cách.
+    height: 200px;
     content-width: row.preferred-width;
 
     row := HorizontalLayout {
         spacing: 0px;
         for item in Portal.products: Rectangle {
-            width: item.primary == root.kind ? 212px : 0px;
+            width: item.primary == root.kind ? 252px : 0px;
             if item.primary == root.kind: AppTile {
+                // Sát trái ô, 12px thừa bên phải làm khoảng cách giữa các thẻ.
+                x: 0;
                 item: item;
                 busy: Portal.busy;
                 install(id) => { Portal.install(id); }
+                uninstall(id) => { Portal.uninstall(id); }
                 open(id) => { Portal.open(id); }
+                show-detail(id) => { root.show-detail(id); }
             }
         }
     }
@@ -59,6 +66,12 @@ component TileRow inherits Flickable {
 
 export component HomePage inherits VerticalLayout {
     in-out property <int> page;
+
+    // Sang trang Ứng dụng và mở chi tiết app `id`.
+    function open-detail(id: string) {
+        root.page = 1;
+        Portal.detail-id = id;
+    }
     spacing: 16px;
     alignment: start;
 
@@ -89,12 +102,12 @@ export component HomePage inherits VerticalLayout {
 
     if Portal.update-count > 0: Section {
         title: "Có bản cập nhật";
-        TileRow { kind: "update"; }
+        TileRow { kind: "update"; show-detail(id) => { root.open-detail(id); } }
     }
 
     if Portal.open-count > 0: Section {
         title: "Đã cài";
-        TileRow { kind: "open"; }
+        TileRow { kind: "open"; show-detail(id) => { root.open-detail(id); } }
     }
 
     GlassPanel {
