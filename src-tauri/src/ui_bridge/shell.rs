@@ -13,7 +13,7 @@ use slint::winit_030::winit::{
 };
 use slint::winit_030::{EventResult, WinitWindowAccessor};
 use slint::{CloseRequestResponse, ComponentHandle, PhysicalPosition, PhysicalSize};
-use std::{cell::Cell, path::PathBuf, rc::Rc};
+use std::{cell::Cell, path::PathBuf, rc::Rc, time::Duration};
 
 /// Cùng thứ tự với `ResizeEdge.direction` trong `app.slint`.
 const RESIZE_DIRECTIONS: [ResizeDirection; 8] = [
@@ -161,9 +161,15 @@ pub fn wire(window: &AppWindow, theme: ThemeMode, state_path: PathBuf) {
         let tracked = std::sync::Arc::downgrade(&winit_window);
         w.on_winit_window_event(move |_, event| {
             if matches!(event, WindowEvent::Resized(_) | WindowEvent::Moved(_)) {
-                if let Some(rect) = tracked.upgrade().and_then(|ww| normal_rect(&ww)) {
-                    last_normal.set(Some(rect));
-                }
+                // An OS maximize (Win+Up, Aero Snap) sends `Moved` before WM_SIZE sets the
+                // maximized flag; read the rect once the message is fully handled.
+                let tracked = tracked.clone();
+                let last_normal = last_normal.clone();
+                slint::Timer::single_shot(Duration::ZERO, move || {
+                    if let Some(rect) = tracked.upgrade().and_then(|ww| normal_rect(&ww)) {
+                        last_normal.set(Some(rect));
+                    }
+                });
             }
             EventResult::Propagate
         });
