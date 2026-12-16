@@ -18,7 +18,7 @@ export struct ProductItem {
     location: string,
 }
 
-// Thẻ ứng dụng 240×200: thumbnail và nút cùng hàng, tên và phiên bản bên dưới, nút gỡ góc trên phải.
+// Thẻ ứng dụng 240×200: thumbnail, tên, rồi phiên bản và nút thao tác cùng một hàng; nút gỡ góc trên phải.
 export component AppTile inherits Rectangle {
     in property <ProductItem> item;
     in property <bool> busy;
@@ -50,75 +50,28 @@ export component AppTile inherits Rectangle {
         spacing: 8px;
         alignment: start;
 
-        // Hàng trên: thumbnail trái, nút thao tác phải, đáy nút ngang đáy thumbnail.
-        HorizontalLayout {
-            spacing: 8px;
+        Rectangle {
+            width: 96px;
+            height: 96px;
+            border-radius: 16px;
+            // Cắt icon theo góc bo.
+            clip: true;
+            background: root.item.icon.width > 0 ? transparent : Theme.tile-hues[root.item.hue];
 
-            Rectangle {
+            if root.item.icon.width > 0: Image {
+                source: root.item.icon;
                 width: 96px;
                 height: 96px;
-                border-radius: 16px;
-                background: root.item.icon.width > 0 ? transparent : Theme.tile-hues[root.item.hue];
-
-                if root.item.icon.width > 0: Image {
-                    source: root.item.icon;
-                    width: 96px;
-                    height: 96px;
-                    image-fit: contain;
-                    accessible-role: none;
-                }
-
-                if root.item.icon.width == 0: Text {
-                    text: root.item.initials;
-                    color: #3A2E2A;
-                    font-size: 32px;
-                    font-weight: 700;
-                    accessible-role: none;
-                }
+                image-fit: contain;
+                accessible-role: none;
             }
 
-            Rectangle {
-                horizontal-stretch: 1;
-
-                HorizontalLayout {
-                    // Đáy nút thẳng hàng đáy thumbnail.
-                    y: parent.height - self.height;
-                    width: parent.width;
-                    height: 30px;
-                    alignment: end;
-                    spacing: 6px;
-
-                    if root.item.primary == "update": IconButton {
-                        icon: @image-url("../icons/circle-arrow-up.svg");
-                        icon-size: 18px;
-                        label: "Cập nhật lên \{root.item.latest}";
-                        width: 30px;
-                        height: 30px;
-                        border-radius: 15px;
-                        enabled: !root.busy;
-                        base-background: Theme.accent;
-                        icon-color: Theme.accent-text;
-                        hover-background: Theme.accent.darker(10%);
-                        hover-icon-color: Theme.accent-text;
-                        clicked => { root.install(root.item.id); }
-                    }
-
-                    if root.item.primary == "install": PillButton {
-                        icon: @image-url("../icons/download.svg");
-                        text: "Cài";
-                        enabled: !root.busy;
-                        clicked => { root.install(root.item.id); }
-                    }
-
-                    if root.item.primary == "open" || root.item.secondary-open: PillButton {
-                        icon: @image-url("../icons/external-link.svg");
-                        text: "Mở";
-                        // Nút chính khi không có bản cập nhật; cạnh nút Cập nhật thì là nút phụ.
-                        primary: root.item.primary == "open";
-                        enabled: !root.busy;
-                        clicked => { root.open(root.item.id); }
-                    }
-                }
+            if root.item.icon.width == 0: Text {
+                text: root.item.initials;
+                color: #3A2E2A;
+                font-size: 32px;
+                font-weight: 700;
+                accessible-role: none;
             }
         }
 
@@ -127,20 +80,58 @@ export component AppTile inherits Rectangle {
             color: Theme.text;
             font-size: 14px;
             font-weight: 600;
-            wrap: word-wrap;
+            // Một dòng: thẻ cao cố định, tên dài xem ở trang chi tiết.
             overflow: elide;
-            max-height: 2 * 20px;
             accessible-role: none;
         }
 
-        Text {
-            text: root.item.installed != ""
-                ? (root.item.primary == "update" ? "Đã cài \{root.item.installed} · Mới \{root.item.latest}" : "Đã cài \{root.item.installed}")
-                : (root.item.latest != "" ? "Mới \{root.item.latest}" : "");
-            color: Theme.text-muted;
-            font-size: 12px;
-            overflow: elide;
-            accessible-role: none;
+        // Dòng dưới: phiên bản trái, nút thao tác phải, cùng một hàng.
+        HorizontalLayout {
+            spacing: 6px;
+            height: 30px;
+
+            Text {
+                text: root.item.installed != ""
+                    ? (root.item.primary == "update" ? "Đã cài \{root.item.installed} · Mới \{root.item.latest}" : "Đã cài \{root.item.installed}")
+                    : (root.item.latest != "" ? "Mới \{root.item.latest}" : "");
+                color: Theme.text-muted;
+                font-size: 12px;
+                overflow: elide;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                accessible-role: none;
+            }
+
+            if root.item.primary == "update": IconButton {
+                icon: @image-url("../icons/circle-arrow-up.svg");
+                icon-size: 18px;
+                label: "Cập nhật lên \{root.item.latest}";
+                width: 30px;
+                height: 30px;
+                border-radius: 15px;
+                enabled: !root.busy;
+                base-background: Theme.accent;
+                icon-color: Theme.accent-text;
+                hover-background: Theme.accent.darker(10%);
+                hover-icon-color: Theme.accent-text;
+                clicked => { root.install(root.item.id); }
+            }
+
+            if root.item.primary == "install": PillButton {
+                icon: @image-url("../icons/download.svg");
+                text: "Cài";
+                enabled: !root.busy;
+                clicked => { root.install(root.item.id); }
+            }
+
+            if root.item.primary == "open" || root.item.secondary-open: PillButton {
+                icon: @image-url("../icons/external-link.svg");
+                text: "Mở";
+                // Nút chính khi không có bản cập nhật; cạnh nút Cập nhật thì là nút phụ.
+                primary: root.item.primary == "open";
+                enabled: !root.busy;
+                clicked => { root.open(root.item.id); }
+            }
         }
     }
 

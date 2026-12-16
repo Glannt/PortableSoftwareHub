@@ -68,8 +68,12 @@ export component AppWindow inherits Window {
     callback minimize();
     callback close-window();
 
-    // Đổi trang thì đóng trang chi tiết app.
-    changed page => { Portal.detail-id = ""; }
+    // Rời trang Ứng dụng thì đóng chi tiết app (Trang chủ mở thẳng chi tiết khi sang trang 1).
+    changed page => {
+        if (self.page != 1) {
+            Portal.detail-id = "";
+        }
+    }
 
     changed query => {
         Portal.detail-id = "";

@@ -377,7 +377,7 @@ fn tile_opens_detail_and_back_or_page_change_closes_it() {
 }
 
 #[test]
-fn tile_buttons_sit_on_the_thumbnail_bottom_line() {
+fn tile_buttons_share_the_version_row_inside_the_card() {
     let app = app();
     let portal = app.global::<Portal>();
     portal.set_signed_in(true);
@@ -388,21 +388,59 @@ fn tile_buttons_sit_on_the_thumbnail_bottom_line() {
         secondary_open: true,
         ..Default::default()
     }])));
-    app.set_page(1);
-    let tile = ElementHandle::find_by_accessible_label(&app, "Sổ Cái")
-        .find(|e| e.accessible_role() == Some(AccessibleRole::Groupbox))
-        .expect("tile");
-    // Padding 16 + thumbnail 96.
-    let thumbnail_bottom = tile.absolute_position().y + 16.0 + 96.0;
-    for label in ["Mở", "Cập nhật lên "] {
-        let button = ElementHandle::find_by_accessible_label(&app, label)
-            .next()
-            .unwrap_or_else(|| panic!("no button {label}"));
-        let bottom = button.absolute_position().y + button.size().height;
-        assert!(
-            (bottom - thumbnail_bottom).abs() < 0.5,
-            "{label}: {bottom} vs {thumbnail_bottom}"
-        );
+    portal.set_update_count(1);
+    // Trang chủ (hàng "Có bản cập nhật") và trang Ứng dụng dùng cùng thẻ.
+    for page in [0, 1] {
+        app.set_page(page);
+        slint::platform::update_timers_and_animations();
+        let tile = ElementHandle::find_by_accessible_label(&app, "Sổ Cái")
+            .find(|e| e.accessible_role() == Some(AccessibleRole::Groupbox))
+            .expect("tile");
+        let (pos, size) = (tile.absolute_position(), tile.size());
+        assert_eq!((size.width, size.height), (240.0, 200.0), "page {page}");
+        let mut rows = Vec::new();
+        for label in ["Mở", "Cập nhật lên "] {
+            let button = ElementHandle::find_by_accessible_label(&app, label)
+                .next()
+                .unwrap_or_else(|| panic!("no button {label}"));
+            let (b, bs) = (button.absolute_position(), button.size());
+            // Dưới thumbnail (padding 16 + 96), trong khung thẻ (trừ padding 16).
+            assert!(b.y >= pos.y + 16.0 + 96.0, "page {page} {label}");
+            assert!(
+                b.y + bs.height <= pos.y + size.height - 16.0 + 0.5,
+                "page {page} {label}"
+            );
+            assert!(
+                b.x + bs.width <= pos.x + size.width - 16.0 + 0.5,
+                "page {page} {label}"
+            );
+            rows.push(b.y + bs.height / 2.0);
+        }
+        assert!((rows[0] - rows[1]).abs() < 0.5, "page {page}: {rows:?}");
     }
-    assert_eq!(tile.size().height, 200.0);
+}
+
+#[test]
+fn home_tile_opens_detail_on_apps_page() {
+    let app = app();
+    let portal = app.global::<Portal>();
+    portal.set_signed_in(true);
+    portal.set_products(ModelRc::new(VecModel::from(vec![ProductItem {
+        id: "so-cai".into(),
+        name: "Sổ Cái".into(),
+        primary: "open".into(),
+        ..Default::default()
+    }])));
+    portal.set_open_count(1);
+    app.set_page(0);
+    slint::platform::update_timers_and_animations();
+
+    ElementHandle::find_by_accessible_label(&app, "Sổ Cái")
+        .find(|e| e.accessible_role() == Some(AccessibleRole::Groupbox))
+        .expect("home tile")
+        .invoke_accessible_default_action();
+    // `changed page` chạy ở lần cập nhật kế tiếp và không được xóa chi tiết vừa mở.
+    slint::platform::update_timers_and_animations();
+    assert_eq!(app.get_page(), 1);
+    assert_eq!(portal.get_detail_id(), "so-cai");
 }
