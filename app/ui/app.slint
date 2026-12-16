@@ -3,6 +3,7 @@ import { Theme } from "theme.slint";
 import { GlassPanel } from "components/glass-panel.slint";
 import { TitleBar } from "components/title-bar.slint";
 import { NavRail } from "components/nav-rail.slint";
+import { Toast } from "components/toast.slint";
 import { AppsPage, Portal, ProductItem } from "pages/apps.slint";
 import { HomePage, HomeData } from "pages/home.slint";
 import { SettingsPage, SettingsData, GrantRow } from "pages/settings.slint";
@@ -128,6 +129,14 @@ export component AppWindow inherits Window {
                 }
             }
         }
+    }
+
+    // Toast lỗi: giữa, cách đáy 2.5rem, trên mọi trang.
+    if Portal.error != "": Toast {
+        text: Portal.error;
+        x: (root.width - self.width) / 2;
+        y: root.height - self.height - 2.5rem;
+        dismissed => { Portal.error = ""; }
     }
 
     // 6 px quanh mép; ẩn khi phóng to.

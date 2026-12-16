@@ -277,3 +277,22 @@ fn saved_roots_stay_after_save_and_errors_keep_reason() {
     assert!(data.get_message().contains(reason));
     assert_eq!(data.get_roots().row_count(), 6);
 }
+
+#[test]
+fn error_shows_as_toast_on_any_page_and_clears_after_five_seconds() {
+    let app = app();
+    let portal = app.global::<Portal>();
+    app.set_page(2);
+    portal.set_error("Không kết nối được máy chủ cấp phép.".into());
+    let toasts = || {
+        ElementHandle::find_by_accessible_label(&app, "Không kết nối được máy chủ cấp phép.")
+            .count()
+    };
+    assert_eq!(toasts(), 1);
+
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(4_000));
+    assert_ne!(portal.get_error(), SharedString::new());
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(1_100));
+    assert_eq!(portal.get_error(), SharedString::new());
+    assert_eq!(toasts(), 0);
+}

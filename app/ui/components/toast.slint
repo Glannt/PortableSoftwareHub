@@ -1,0 +1,59 @@
+import { Theme } from "../theme.slint";
+import { IconButton } from "button.slint";
+
+// Thông báo lỗi nổi, tự tắt sau 5 giây hoặc khi bấm ×. Được tạo lại cho mỗi thông báo mới
+// (`if` trong app.slint), nên đồng hồ và hiệu ứng hiện chạy lại từ đầu.
+// Slint 1.19 không có role "alert": dùng live region assertive.
+export component Toast inherits Rectangle {
+    in property <string> text;
+    callback dismissed();
+    property <bool> shown;
+
+    init => { self.shown = true; }
+
+    width: Math.min(480px, self.preferred-width);
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: Theme.danger;
+    background: Theme.glass-fill-opaque;
+    drop-shadow-blur: 16px;
+    drop-shadow-color: #00000040;
+    opacity: self.shown ? 1 : 0;
+    transform-scale: self.shown ? 1 : 0.95;
+    animate opacity, transform-scale { duration: 180ms; easing: ease-out; }
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text;
+    accessible-live-region: assertive;
+
+    Timer {
+        interval: 5s;
+        running: true;
+        triggered => { root.dismissed(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 4px;
+        padding-top: 4px;
+        padding-bottom: 4px;
+        spacing: 8px;
+
+        Text {
+            text: root.text;
+            color: Theme.danger;
+            font-size: 13px;
+            wrap: word-wrap;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+
+        IconButton {
+            icon: @image-url("../icons/x.svg");
+            icon-size: 14px;
+            label: "Đóng thông báo";
+            width: 32px;
+            height: 32px;
+            clicked => { root.dismissed(); }
+        }
+    }
+}
