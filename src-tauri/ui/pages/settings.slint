@@ -108,14 +108,14 @@ export component SettingsPage inherits VerticalLayout {
         title: "Thư mục lưu trữ";
 
         Card {
-            Hint { text: "Mọi đường dẫn được validate trước khi ghi cấu hình."; }
+            Hint { text: "Mọi đường dẫn được kiểm tra trước khi ghi cấu hình."; }
 
-            apps := RootField { label: "Apps"; hint: "Ứng dụng do Hub quản lý"; text: SettingsData.roots[0]; }
-            downloads := RootField { label: "Downloads"; hint: "Staging + completed"; text: SettingsData.roots[1]; }
-            cache := RootField { label: "Cache"; hint: "Metadata provider, icons"; text: SettingsData.roots[2]; }
-            backups := RootField { label: "Backups"; hint: "Policy từng installation"; text: SettingsData.roots[3]; }
-            repository := RootField { label: "Repository"; hint: "Custom manifests"; text: SettingsData.roots[4]; }
-            logs := RootField { label: "Logs"; hint: "tracing output"; text: SettingsData.roots[5]; }
+            apps := RootField { label: "Ứng dụng"; hint: "Ứng dụng do Hub quản lý"; text: SettingsData.roots[0]; }
+            downloads := RootField { label: "Tải về"; hint: "Tệp đang tải và đã tải xong"; text: SettingsData.roots[1]; }
+            cache := RootField { label: "Bộ nhớ đệm"; hint: "Siêu dữ liệu provider, biểu tượng"; text: SettingsData.roots[2]; }
+            backups := RootField { label: "Sao lưu"; hint: "Chính sách sao lưu của từng bản cài"; text: SettingsData.roots[3]; }
+            repository := RootField { label: "Kho"; hint: "Manifest tự tạo"; text: SettingsData.roots[4]; }
+            logs := RootField { label: "Nhật ký"; hint: "Nhật ký hoạt động của ứng dụng"; text: SettingsData.roots[5]; }
 
             HorizontalLayout {
                 alignment: start;
@@ -135,8 +135,8 @@ export component SettingsPage inherits VerticalLayout {
 
         Card {
             Toggle {
-                text: "Bật personal usage tracking";
-                hint: "Mặc định tắt (opt-in). Chỉ metadata tối thiểu, không gửi lên mạng; có thể xóa lịch sử.";
+                text: "Bật theo dõi mức sử dụng cá nhân";
+                hint: "Mặc định tắt, chỉ bật khi bạn chọn. Chỉ lưu dữ liệu tối thiểu, không gửi lên mạng; có thể xóa lịch sử.";
                 checked: SettingsData.tracking;
                 toggled(on) => { SettingsData.set-tracking(on); }
             }
@@ -148,7 +148,7 @@ export component SettingsPage inherits VerticalLayout {
 
         Card {
             Hint {
-                text: "Capability đọc không cần grant. Capability có side-effect chỉ chạy sau khi bạn cấp riêng từng capability và provider đạt trust tối thiểu.";
+                text: "Quyền chỉ đọc không cần cấp. Quyền làm thay đổi máy chỉ chạy sau khi bạn cấp riêng từng quyền và provider đạt mức tin cậy tối thiểu.";
             }
 
             for row[i] in SettingsData.grants: VerticalLayout {
@@ -170,7 +170,7 @@ export component SettingsPage inherits VerticalLayout {
                             accessible-role: none;
                         }
 
-                        Hint { text: "trust: \{row.trust}"; }
+                        Hint { text: "Mức tin cậy: \{row.trust == "official" ? "chính thức" : row.trust == "trusted" ? "tin cậy" : row.trust == "community" ? "cộng đồng" : "chưa tin cậy"}"; }
                     }
 
                     PillButton {
@@ -182,14 +182,14 @@ export component SettingsPage inherits VerticalLayout {
                 }
 
                 if row.capability == "": Hint {
-                    text: "Provider này không khai báo capability có side-effect.";
+                    text: "Provider này không khai báo quyền nào làm thay đổi máy.";
                 }
 
                 // Trust tối thiểu như ProviderDescriptor::allows: uninstall cần trusted, còn lại community.
                 if row.capability != "": Toggle {
                     property <bool> blocked: row.capability == "uninstall" ? !(row.trust == "trusted" || row.trust == "official") : row.trust == "untrusted";
                     text: row.label;
-                    hint: self.blocked ? "trust không đủ — capability bị chặn" : "";
+                    hint: self.blocked ? "Mức tin cậy chưa đủ: quyền này bị chặn" : "";
                     checked: row.granted;
                     enabled: !self.blocked;
                     toggled(on) => { SettingsData.set-grant(row.provider-id, row.capability, on); }
@@ -202,12 +202,12 @@ export component SettingsPage inherits VerticalLayout {
         title: "Kiểm tra manifest";
 
         Card {
-            Hint { text: "Dùng để kiểm tra manifest trước khi đưa vào repository; không tự động apply."; }
+            Hint { text: "Dùng để kiểm tra manifest trước khi đưa vào kho; không tự động áp dụng."; }
 
             manifest := TextEdit {
                 height: 160px;
                 font-size: 12px;
-                accessible-label: "Manifest JSON";
+                accessible-label: "Nội dung manifest (JSON)";
             }
 
             HorizontalLayout {

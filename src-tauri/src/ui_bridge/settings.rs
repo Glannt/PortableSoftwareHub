@@ -37,7 +37,7 @@ pub fn wire(window: &AppWindow, rt: &Handle, state: &AppState) {
                 |w, r| {
                     if let Err(e) = r {
                         tracing::warn!(%e, "saving theme failed");
-                        set_message(w, "Không lưu được theme.");
+                        set_message(w, "Không lưu được giao diện.");
                     }
                 },
             );
@@ -47,7 +47,8 @@ pub fn wire(window: &AppWindow, rt: &Handle, state: &AppState) {
     data.on_save_roots({
         let (weak, rt, state) = (window.as_weak(), rt.clone(), state.clone());
         move |paths| {
-            let p: Vec<PathBuf> = paths.iter().map(|s| PathBuf::from(s.as_str())).collect();
+            let saved: Vec<SharedString> = paths.iter().collect();
+            let p: Vec<PathBuf> = saved.iter().map(|s| PathBuf::from(s.as_str())).collect();
             let Ok([apps, downloads, cache, backups, repository, logs]) =
                 <[PathBuf; 6]>::try_from(p)
             else {
@@ -66,10 +67,7 @@ pub fn wire(window: &AppWindow, rt: &Handle, state: &AppState) {
                 &rt,
                 weak.clone(),
                 async move { services::storage_set_roots(&state, roots).await },
-                |w, r| match r {
-                    Ok(()) => set_message(w, "Đã lưu."),
-                    Err(e) => set_message(w, &view_model::error_message(&e.code)),
-                },
+                move |w, r| apply_saved_roots(w, saved, r),
             );
         }
     });
@@ -103,7 +101,7 @@ pub fn wire(window: &AppWindow, rt: &Handle, state: &AppState) {
                 if allowed { "cấp" } else { "thu hồi" },
                 capability_label(cap)
             );
-            let fail = format!("Không cập nhật được grant của {name}.");
+            let fail = format!("Không cập nhật được quyền của {name}.");
             let request = ProviderGrantRequest {
                 provider_id: provider_id.into(),
                 capability: cap,
@@ -127,8 +125,8 @@ pub fn wire(window: &AppWindow, rt: &Handle, state: &AppState) {
         move |provider_id| {
             let Some(w) = weak.upgrade() else { return };
             let name = provider_name(&w, &provider_id);
-            let ok = format!("Đã thu hồi mọi grant của {name}.");
-            let fail = format!("Không thu hồi được grant của {name}.");
+            let ok = format!("Đã thu hồi mọi quyền của {name}.");
+            let fail = format!("Không thu hồi được quyền của {name}.");
             let state = state.clone();
             run_async(
                 &rt,
@@ -229,6 +227,19 @@ fn load(window: &AppWindow, rt: &Handle, state: &AppState) {
             }
         },
     );
+}
+
+/// Kết quả "Lưu cấu hình". Thành công thì `roots` giữ giá trị vừa lưu, vì trang được dựng lại mỗi lần mở.
+pub fn apply_saved_roots(w: &AppWindow, saved: Vec<SharedString>, result: CommandResult<()>) {
+    match result {
+        Ok(()) => {
+            w.global::<SettingsData>()
+                .set_roots(ModelRc::new(VecModel::from(saved)));
+            set_message(w, "Đã lưu.");
+        }
+        // Lỗi kiểm đường dẫn có lý do tiếng Việt từ backend: hiện nguyên.
+        Err(e) => set_message(w, &format!("{} — {}", e.code, e.message)),
+    }
 }
 
 fn apply_grants(

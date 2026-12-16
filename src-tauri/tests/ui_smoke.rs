@@ -4,7 +4,7 @@ use portable_software_hub_lib::{
     error::AppErrorDto,
     ui_bridge::{
         apps::{wire_with, OpFuture, PortalOps},
-        settings::wire_manifest,
+        settings::{apply_saved_roots, wire_manifest},
     },
     AppWindow, Portal, ProductItem, SettingsData, Theme,
 };
@@ -229,4 +229,30 @@ fn invalid_manifest_reports_code() {
     data.invoke_validate_manifest("{".into());
     assert_eq!(data.get_manifest_state(), "invalid");
     assert!(data.get_message().contains("E-PROV-003"));
+}
+
+#[test]
+fn saved_roots_stay_after_save_and_errors_keep_reason() {
+    let app = app();
+    let data = app.global::<SettingsData>();
+    let saved: Vec<SharedString> = ["C:\\A", "C:\\B", "C:\\C", "C:\\D", "C:\\E", "C:\\F"]
+        .map(SharedString::from)
+        .to_vec();
+    apply_saved_roots(&app, saved.clone(), Ok(()));
+    assert_eq!(data.get_roots().iter().collect::<Vec<_>>(), saved);
+    assert_eq!(data.get_message(), "Đã lưu.");
+
+    let reason = "Storage root phải là đường dẫn tuyệt đối.";
+    apply_saved_roots(
+        &app,
+        Vec::new(),
+        Err(AppErrorDto {
+            code: "E-STORAGE".into(),
+            message: reason.into(),
+            retryable: false,
+            details: None,
+        }),
+    );
+    assert!(data.get_message().contains(reason));
+    assert_eq!(data.get_roots().row_count(), 6);
 }
