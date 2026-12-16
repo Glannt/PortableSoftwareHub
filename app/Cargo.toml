@@ -12,6 +12,7 @@ crate-type = ["rlib"]
 
 [build-dependencies]
 slint-build = "=1.19.1"
+winresource = "=0.1.34"
 
 [dependencies]
 slint = { version = "=1.19.1", default-features = false, features = ["compat-1-18", "std", "accessibility", "backend-winit", "renderer-skia", "renderer-software", "unstable-winit-030"] }

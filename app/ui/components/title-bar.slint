@@ -35,8 +35,8 @@ export component TitleBar inherits Rectangle {
             width: 240px;
 
             Image {
-                source: @image-url("../icons/app.svg");
-                width: 20px;
+                source: Theme.dark ? @image-url("../icons/app-dark.svg") : @image-url("../icons/app.svg");
+                width: 26px;
                 accessible-role: none;
             }
 
