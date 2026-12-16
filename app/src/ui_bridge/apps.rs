@@ -315,6 +315,13 @@ fn product_item(p: &ProductView) -> ProductItem {
         secondary_open: actions.contains(&ProductAction::Update)
             && actions.contains(&ProductAction::Open),
         can_uninstall: p.can_uninstall,
+        location: p
+            .icon_path
+            .as_deref()
+            .and_then(|exe| Path::new(exe).parent())
+            .map(|dir| dir.to_string_lossy().into_owned())
+            .unwrap_or_default()
+            .into(),
         icon: p
             .icon_path
             .as_deref()
