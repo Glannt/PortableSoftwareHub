@@ -1,6 +1,7 @@
 //! Nối callback của Slint với backend. Việc nặng chạy trên tokio runtime nền,
 //! kết quả quay về luồng giao diện qua `upgrade_in_event_loop`.
 
+pub mod admin;
 pub mod apps;
 pub mod home;
 pub mod settings;
@@ -15,6 +16,7 @@ pub fn wire(window: &AppWindow, rt: &tokio::runtime::Handle, state: &AppState) {
     let window_state_path = state.config_path.with_file_name("window.toml");
     shell::wire(window, theme, window_state_path);
     apps::wire(window, rt, state);
+    admin::wire(window, rt, state);
     home::wire(window, rt, state);
     settings::wire(window, rt, state);
     window.set_app_version(env!("CARGO_PKG_VERSION").into());

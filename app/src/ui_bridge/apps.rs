@@ -295,6 +295,9 @@ fn apply_view(w: &AppWindow, products: &Products, result: CommandResult<PortalVi
                 .or_else(|| view.account_id.clone())
                 .unwrap_or_default();
             portal.set_signed_in(view.signed_in);
+            portal.set_is_owner(view.is_owner);
+            portal.set_can_manage_accounts(view.can_manage_accounts);
+            portal.set_can_manage_products(view.can_manage_products);
             portal.set_account(name.as_str().into());
             portal.set_account_initials(view_model::initials(&name).into());
             portal.set_expires(

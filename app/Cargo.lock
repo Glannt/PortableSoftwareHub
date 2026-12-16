@@ -3901,6 +3901,7 @@ dependencies = [
  "chrono",
  "dirs",
  "ed25519-dalek",
+ "getrandom 0.4.3",
  "i-slint-backend-testing",
  "license-format",
  "reqwest",

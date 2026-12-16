@@ -48,7 +48,10 @@ pub fn error_message(code: &str) -> String {
             "Key kích hoạt không đúng, đã dùng hoặc đã hết hạn. Hãy hỏi quản trị viên key mới."
                 .into()
         }
-        "PORTAL_BAD_REQUEST" => "Thông tin chưa hợp lệ. Mật khẩu cần ít nhất 8 ký tự.".into(),
+        "PORTAL_BAD_REQUEST" => {
+            "Thông tin chưa hợp lệ hoặc đã tồn tại. Kiểm tra lại các ô (mật khẩu cần ít nhất 8 ký tự).".into()
+        }
+        "PORTAL_FORBIDDEN" => "Tài khoản của bạn không có quyền làm việc này.".into(),
         _ => format!("Đã có lỗi ({code}). Hãy thử lại."),
     }
 }

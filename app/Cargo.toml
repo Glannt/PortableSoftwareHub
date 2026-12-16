@@ -33,6 +33,7 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 license-format = { git = "https://github.com/Glannt/portal-kit.git", tag = "license-format-v0.1.0" }
 ed25519-dalek = "3"
 base64 = "0.22"
+getrandom = "0.4"
 # Đọc icon của tệp chạy (Shell + GDI) để làm ảnh thẻ app; crate đã có sẵn trong cây phụ thuộc.
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 

@@ -494,3 +494,19 @@ fn activation_sends_new_password_and_clears_it() {
     assert_eq!(mock.activations.load(Ordering::SeqCst), 1);
     assert_eq!(*mock.last_password.lock().unwrap(), "mật-khẩu-mới");
 }
+
+#[test]
+fn admin_page_only_for_admins_and_shows_sections_by_permission() {
+    let app = app();
+    let portal = app.global::<Portal>();
+    assert!(!has_label(&app, "Quản trị"));
+
+    portal.set_can_manage_accounts(true);
+    assert!(has_label(&app, "Quản trị"));
+    app.set_page(4);
+    assert!(has_label(&app, "Tài khoản"));
+    assert!(!has_label(&app, "Sản phẩm"));
+
+    portal.set_can_manage_products(true);
+    assert!(has_label(&app, "Sản phẩm"));
+}

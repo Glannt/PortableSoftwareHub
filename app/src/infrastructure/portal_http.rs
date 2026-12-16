@@ -26,6 +26,18 @@ pub trait PortalHttp: Send + Sync {
         max: usize,
     ) -> impl Future<Output = Result<Vec<u8>, PortalError>> + Send;
 
+    /// Gọi API quản trị `<WORKER_URL><path>` với `Authorization: Ticket <vé>`; trả `(status, body)`.
+    /// Mặc định báo mất mạng, để bản giả trong test không phải viết khi không dùng.
+    fn admin_json(
+        &self,
+        _method: &str,
+        _path: &str,
+        _ticket: &str,
+        _body: Option<Value>,
+    ) -> impl Future<Output = Result<(u16, Value), PortalError>> + Send {
+        std::future::ready(Err(PortalError::NetworkUnavailable))
+    }
+
     /// `GET url`, tối đa `max` byte; vượt giới hạn → `DocumentInvalid`.
     fn get_bytes(
         &self,
@@ -88,6 +100,34 @@ impl PortalHttp for ReqwestPortalHttp {
             .worker
             .post(format!("{WORKER_URL}{path}"))
             .json(&body)
+            .send()
+            .await
+            .map_err(|_| PortalError::NetworkUnavailable)?;
+        let status = response.status().as_u16();
+        let bytes = read_capped(response, POST_MAX_BYTES).await?;
+        Ok((
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        ))
+    }
+
+    async fn admin_json(
+        &self,
+        method: &str,
+        path: &str,
+        ticket: &str,
+        body: Option<Value>,
+    ) -> Result<(u16, Value), PortalError> {
+        let method =
+            reqwest::Method::from_bytes(method.as_bytes()).map_err(|_| PortalError::BadRequest)?;
+        let mut request = self
+            .worker
+            .request(method, format!("{WORKER_URL}{path}"))
+            .header("authorization", format!("Ticket {ticket}"));
+        if let Some(body) = body {
+            request = request.json(&body);
+        }
+        let response = request
             .send()
             .await
             .map_err(|_| PortalError::NetworkUnavailable)?;
