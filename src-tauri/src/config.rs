@@ -146,6 +146,23 @@ pub struct AppConfig {
     /// Field mới có default để config.toml của M1/M2 vẫn load được.
     #[serde(default)]
     pub provider: ProviderConfig,
+    #[serde(default)]
+    pub ui: UiConfig,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeMode {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UiConfig {
+    #[serde(default)]
+    pub theme: ThemeMode,
 }
 
 pub fn config_dir() -> AppResult<PathBuf> {
@@ -214,6 +231,18 @@ mod tests {
     fn defaults_respect_privacy_and_backup_decisions() {
         assert!(!AppConfig::default().privacy.usage_tracking);
         assert_eq!(AppConfig::default().backup.default_retention, 2);
+    }
+
+    #[test]
+    fn ui_theme_defaults_to_system_and_parses_lowercase() {
+        let legacy = toml::to_string_pretty(&AppConfig::default())
+            .unwrap()
+            .replace("[ui]", "")
+            .replace("theme = \"system\"", "");
+        let decoded: AppConfig = toml::from_str(&legacy).unwrap();
+        assert_eq!(decoded.ui.theme, ThemeMode::System);
+        let dark: UiConfig = toml::from_str("theme = \"dark\"").unwrap();
+        assert_eq!(dark.theme, ThemeMode::Dark);
     }
 
     #[test]

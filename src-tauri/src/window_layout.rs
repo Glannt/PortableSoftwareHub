@@ -1,5 +1,5 @@
 //! Tính kích thước cửa sổ theo work area của monitor (đã trừ taskbar).
-//! Dùng cho fallback Rust khi JS/WebView chưa kịp set size.
+//! Dùng cho lần mở đầu tiên, khi chưa có `window.toml`.
 
 const WIDTH_RATIO: f64 = 0.8;
 const HEIGHT_RATIO: f64 = 9.0 / 16.0;
@@ -9,7 +9,7 @@ const MAX_LOGICAL_WIDTH: f64 = 1440.0;
 const MAX_LOGICAL_HEIGHT: f64 = 900.0;
 const EDGE_MARGIN_LOGICAL: f64 = 32.0;
 
-/// Trả về kích thước **physical pixel**, tương đương `computeWindowSize()` trong `src/lib/window.ts`.
+/// Trả về kích thước **physical pixel**, dùng làm kích thước mặc định của cửa sổ chính.
 pub fn compute_window_size(work_area: (u32, u32), scale_factor: f64) -> (u32, u32) {
     let scale = if scale_factor.is_finite() && scale_factor > 0.0 {
         scale_factor

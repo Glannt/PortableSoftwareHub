@@ -5,7 +5,9 @@ pub mod error;
 pub mod infrastructure;
 pub mod services;
 pub mod state;
+pub mod ui_bridge;
 pub mod window_layout;
+pub mod window_state;
 
 use application::{portal, provider, storage};
 use error::AppError;
@@ -39,9 +41,12 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         rt.spawn(portal::run_background(portal_pool, appdata, portal_latest));
     }
 
-    let _state = state;
     let window = AppWindow::new()?;
-    window.run()?;
+    ui_bridge::wire(&window, &state);
+    // Cửa sổ tự hiện sau khi shell đặt xong vị trí; thoát khi shell gọi quit_event_loop.
+    slint::run_event_loop_until_quit()?;
+    drop(state);
+    drop(rt);
     Ok(())
 }
 

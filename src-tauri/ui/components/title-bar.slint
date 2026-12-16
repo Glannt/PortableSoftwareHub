@@ -1,0 +1,96 @@
+import { Theme } from "../theme.slint";
+import { IconButton } from "button.slint";
+import { SearchBox } from "search-box.slint";
+
+// Thanh tiêu đề tự vẽ: kéo để di chuyển, nhấp đúp để phóng to / thu về.
+export component TitleBar inherits Rectangle {
+    in property <bool> maximized;
+    in-out property <string> query;
+    callback drag-window();
+    callback toggle-maximize();
+    callback minimize();
+    callback close-window();
+
+    height: 48px;
+
+    // Bắt đầu kéo khi chuột đã di chuyển, để nhấp đúp vẫn tới được double-clicked.
+    TouchArea {
+        moved => {
+            if (self.pressed) {
+                root.drag-window();
+            }
+        }
+        double-clicked => { root.toggle-maximize(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 16px;
+        spacing: 10px;
+        alignment: space-between;
+
+        HorizontalLayout {
+            spacing: 10px;
+            width: 240px;
+
+            Image {
+                source: @image-url("../icons/app.svg");
+                width: 20px;
+                accessible-role: none;
+            }
+
+            Text {
+                text: "Portable Software Hub";
+                color: Theme.text;
+                font-size: 13px;
+                vertical-alignment: center;
+            }
+        }
+
+        SearchBox {
+            y: (root.height - self.height) / 2;
+            width: 420px;
+            text <=> root.query;
+        }
+
+        HorizontalLayout {
+            alignment: end;
+            width: 240px;
+
+            IconButton {
+                y: (root.height - self.height) / 2;
+                icon: @image-url("../icons/user.svg");
+                label: "Tài khoản";
+                width: 40px;
+            }
+
+            Rectangle { width: 12px; }
+
+            IconButton {
+                icon: @image-url("../icons/minus.svg");
+                label: "Thu nhỏ";
+                height: 48px;
+                border-radius: 0;
+                clicked => { root.minimize(); }
+            }
+
+            IconButton {
+                icon: root.maximized ? @image-url("../icons/copy.svg") : @image-url("../icons/square.svg");
+                icon-size: 14px;
+                label: root.maximized ? "Khôi phục" : "Phóng to";
+                height: 48px;
+                border-radius: 0;
+                clicked => { root.toggle-maximize(); }
+            }
+
+            IconButton {
+                icon: @image-url("../icons/x.svg");
+                label: "Đóng";
+                height: 48px;
+                border-radius: 0;
+                hover-background: #C42B1C;
+                hover-icon-color: #FFFFFF;
+                clicked => { root.close-window(); }
+            }
+        }
+    }
+}

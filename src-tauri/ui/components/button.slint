@@ -1,0 +1,30 @@
+import { Theme } from "../theme.slint";
+
+// Nút chỉ có icon (nút cửa sổ, avatar). Nhãn tiếng Việt nằm ở accessible-label.
+export component IconButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <length> icon-size: 16px;
+    in property <brush> hover-background: Theme.glass-fill;
+    in property <color> hover-icon-color: Theme.text;
+    callback clicked();
+
+    width: 46px;
+    height: 32px;
+    border-radius: 6px;
+    background: touch.has-hover ? hover-background : transparent;
+    accessible-role: button;
+    accessible-label: label;
+    accessible-action-default => { touch.clicked(); }
+
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+
+    Image {
+        source: root.icon;
+        width: root.icon-size;
+        height: root.icon-size;
+        colorize: touch.has-hover ? root.hover-icon-color : Theme.text;
+    }
+}

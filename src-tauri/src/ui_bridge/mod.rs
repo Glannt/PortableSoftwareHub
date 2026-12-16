@@ -1,0 +1,29 @@
+//! Nối callback của Slint với backend. Việc nặng chạy trên tokio runtime nền,
+//! kết quả quay về luồng giao diện qua `upgrade_in_event_loop`.
+
+pub mod shell;
+
+use crate::{state::AppState, AppWindow};
+use std::future::Future;
+
+/// Gắn mọi callback của giao diện. Gọi một lần, trước event loop.
+pub fn wire(window: &AppWindow, state: &AppState) {
+    let theme = state.config.blocking_read().ui.theme;
+    let window_state_path = state.config_path.with_file_name("window.toml");
+    shell::wire(window, theme, window_state_path);
+}
+
+/// Chạy `fut` trên `rt`, rồi gọi `done` trên luồng giao diện nếu cửa sổ còn sống.
+pub fn run_async<T: Send + 'static>(
+    rt: &tokio::runtime::Handle,
+    weak: slint::Weak<AppWindow>,
+    fut: impl Future<Output = T> + Send + 'static,
+    done: impl FnOnce(&AppWindow, T) + Send + 'static,
+) {
+    rt.spawn(async move {
+        let value = fut.await;
+        if let Err(error) = weak.upgrade_in_event_loop(move |window| done(&window, value)) {
+            tracing::warn!(%error, "UI event loop is gone; dropping async result");
+        }
+    });
+}

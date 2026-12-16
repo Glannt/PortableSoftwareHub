@@ -1,0 +1,46 @@
+import { Theme } from "../theme.slint";
+
+export component SearchBox inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder: "Tìm ứng dụng";
+
+    height: 34px;
+    border-radius: 17px;
+    background: Theme.glass-fill;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.accent : Theme.glass-border;
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 8px;
+
+        Image {
+            source: @image-url("../icons/search.svg");
+            width: 16px;
+            colorize: Theme.text-muted;
+            accessible-role: none;
+        }
+
+        Rectangle {
+            input := TextInput {
+                text <=> root.text;
+                color: Theme.text;
+                font-size: 13px;
+                vertical-alignment: center;
+                single-line: true;
+                accessible-label: root.placeholder;
+            }
+
+            Text {
+                visible: root.text == "";
+                text: root.placeholder;
+                color: Theme.text-muted;
+                font-size: 13px;
+                x: 0;
+                vertical-alignment: center;
+                accessible-role: none;
+            }
+        }
+    }
+}
