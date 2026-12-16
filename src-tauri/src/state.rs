@@ -1,9 +1,12 @@
-use crate::config::AppConfig;
+use crate::{
+    config::AppConfig,
+    error::{AppError, AppResult},
+};
 use sqlx::SqlitePool;
 use std::{path::PathBuf, sync::Arc};
 use tokio::sync::RwLock;
 
-/// State dùng chung cho mọi Tauri command. Config được bọc RwLock vì
+/// State dùng chung cho mọi hàm trong `services`. Config được bọc RwLock vì
 /// settings/privacy có thể thay đổi lúc runtime mà không restart app.
 #[derive(Clone)]
 pub struct AppState {
@@ -29,5 +32,10 @@ impl AppState {
             db_path,
             portal_latest: Default::default(),
         }
+    }
+
+    pub fn portal_appdata(&self) -> AppResult<PathBuf> {
+        dirs::data_dir()
+            .ok_or_else(|| AppError::Config("không xác định được thư mục AppData".into()))
     }
 }

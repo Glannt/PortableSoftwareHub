@@ -11,31 +11,23 @@ use crate::{
 };
 use serde_json::Value;
 use sqlx::Row;
-use tauri::State;
 
-#[tauri::command]
-pub async fn system_health(state: State<'_, AppState>) -> CommandResult<health::HealthDto> {
-    health::from_state(&state).await.map_err(Into::into)
+pub async fn system_health(state: &AppState) -> CommandResult<health::HealthDto> {
+    health::from_state(state).await.map_err(Into::into)
 }
 
-#[tauri::command]
-pub async fn storage_get_roots(state: State<'_, AppState>) -> CommandResult<StorageRoots> {
+pub async fn storage_get_roots(state: &AppState) -> CommandResult<StorageRoots> {
     Ok(state.config.read().await.storage.clone())
 }
 
-#[tauri::command]
-pub async fn storage_set_roots(
-    state: State<'_, AppState>,
-    roots: StorageRoots,
-) -> CommandResult<()> {
+pub async fn storage_set_roots(state: &AppState, roots: StorageRoots) -> CommandResult<()> {
     let mut config = state.config.write().await;
     storage::set_roots(&state.pool, &state.config_path, &mut config, roots)
         .await
         .map_err(Into::into)
 }
 
-#[tauri::command]
-pub async fn analytics_usage_stats(state: State<'_, AppState>) -> CommandResult<UsageStatsDto> {
+pub async fn analytics_usage_stats(state: &AppState) -> CommandResult<UsageStatsDto> {
     let (launches, active_ms): (i64, i64) = sqlx::query_as(
         "SELECT COALESCE(SUM(launch_count), 0), COALESCE(SUM(active_duration_ms), 0) \
          FROM usage_daily_stats WHERE day >= date('now', '-30 days')",
@@ -70,11 +62,7 @@ pub async fn analytics_usage_stats(state: State<'_, AppState>) -> CommandResult<
     })
 }
 
-#[tauri::command]
-pub async fn analytics_set_tracking(
-    state: State<'_, AppState>,
-    enabled: bool,
-) -> CommandResult<()> {
+pub async fn analytics_set_tracking(state: &AppState, enabled: bool) -> CommandResult<()> {
     let mut config = state.config.write().await;
     config.privacy.usage_tracking = enabled;
     save(&state.config_path, &config)?;
@@ -85,21 +73,18 @@ pub async fn analytics_set_tracking(
 // M3 — Provider framework, adoption & local version check
 // ---------------------------------------------------------------------------
 
-#[tauri::command]
-pub async fn provider_list(state: State<'_, AppState>) -> CommandResult<Vec<ProviderDescriptor>> {
+pub async fn provider_list(state: &AppState) -> CommandResult<Vec<ProviderDescriptor>> {
     provider::list_providers(&state.pool)
         .await
         .map_err(Into::into)
 }
 
-#[tauri::command]
-pub async fn provider_get_config(state: State<'_, AppState>) -> CommandResult<ProviderConfig> {
+pub async fn provider_get_config(state: &AppState) -> CommandResult<ProviderConfig> {
     Ok(state.config.read().await.provider.clone())
 }
 
-#[tauri::command]
 pub async fn provider_set_grant(
-    state: State<'_, AppState>,
+    state: &AppState,
     request: ProviderGrantRequest,
 ) -> CommandResult<()> {
     provider::set_grant(&state.pool, request)
@@ -107,21 +92,13 @@ pub async fn provider_set_grant(
         .map_err(Into::into)
 }
 
-#[tauri::command]
-pub async fn provider_revoke_grants(
-    state: State<'_, AppState>,
-    provider_id: String,
-) -> CommandResult<()> {
+pub async fn provider_revoke_grants(state: &AppState, provider_id: String) -> CommandResult<()> {
     provider::revoke_grants(&state.pool, &provider_id)
         .await
         .map_err(Into::into)
 }
 
-#[tauri::command]
-pub async fn provider_validate_manifest(
-    state: State<'_, AppState>,
-    manifest: Value,
-) -> CommandResult<()> {
+pub async fn provider_validate_manifest(state: &AppState, manifest: Value) -> CommandResult<()> {
     let config = state.config.read().await.provider.clone();
     crate::infrastructure::provider::manifest::validate_manifest(
         &manifest,
@@ -151,18 +128,12 @@ async fn portal_view(state: &AppState) -> CommandResult<portal::PortalView> {
     .await?)
 }
 
-fn portal_appdata() -> Result<std::path::PathBuf, AppError> {
-    dirs::data_dir().ok_or_else(|| AppError::Config("không xác định được thư mục AppData".into()))
+pub async fn portal_status(state: &AppState) -> CommandResult<portal::PortalView> {
+    portal_view(state).await
 }
 
-#[tauri::command]
-pub async fn portal_status(state: State<'_, AppState>) -> CommandResult<portal::PortalView> {
-    portal_view(&state).await
-}
-
-#[tauri::command]
 pub async fn portal_login(
-    state: State<'_, AppState>,
+    state: &AppState,
     account_id: String,
     password: String,
 ) -> CommandResult<portal::PortalView> {
@@ -170,41 +141,38 @@ pub async fn portal_login(
     let http = ReqwestPortalHttp::new(DOC_TIMEOUT).map_err(AppError::from)?;
     let now = chrono::Utc::now();
     portal::login(&state.pool, &http, &root, &account_id, &password, now).await?;
-    portal::publish(&state.pool, &http, &root, &portal_appdata()?, now).await;
+    portal::publish(&state.pool, &http, &root, &state.portal_appdata()?, now).await;
     portal::refresh_latest(&state.pool, &http, &root, &state.portal_latest).await?;
-    portal_view(&state).await
+    portal_view(state).await
 }
 
 /// Chỉ xóa phiên PSH; vé đã giao cho app giữ nguyên (app tự đăng xuất riêng).
-#[tauri::command]
-pub async fn portal_logout(state: State<'_, AppState>) -> CommandResult<portal::PortalView> {
+pub async fn portal_logout(state: &AppState) -> CommandResult<portal::PortalView> {
     portal::logout(&state.pool).await?;
-    portal_view(&state).await
+    portal_view(state).await
 }
 
-#[tauri::command]
-pub async fn portal_refresh(state: State<'_, AppState>) -> CommandResult<portal::PortalView> {
+pub async fn portal_refresh(state: &AppState) -> CommandResult<portal::PortalView> {
     let root = portal::root_key()?;
     let http = ReqwestPortalHttp::new(DOC_TIMEOUT).map_err(AppError::from)?;
-    let result = portal::sync(&state.pool, &http, &root, &portal_appdata()?).await;
+    let result = portal::sync(&state.pool, &http, &root, &state.portal_appdata()?).await;
     // Mất mạng không phải lỗi hiển thị: giữ phiên + danh mục đã lưu; các lỗi khác báo lên UI.
     match result {
         Ok(()) | Err(AppError::Portal(PortalError::NetworkUnavailable)) => {}
         Err(e) => return Err(e.into()),
     }
     portal::refresh_latest(&state.pool, &http, &root, &state.portal_latest).await?;
-    portal_view(&state).await
+    portal_view(state).await
 }
 
 /// Cài mới hoặc cập nhật app từ manifest ký (tải → SHA-256 → Authenticode → `/S` → kiểm bản đã cài).
-#[tauri::command]
 pub async fn portal_install(
-    state: State<'_, AppState>,
+    state: &AppState,
     product_id: String,
 ) -> CommandResult<portal::PortalView> {
     let root = portal::root_key()?;
     let http = ReqwestPortalHttp::new(portal::INSTALL_DOWNLOAD_TIMEOUT).map_err(AppError::from)?;
-    let host = portal_host(&state).await;
+    let host = portal_host(state).await;
     let downloads = std::path::PathBuf::from(&state.config.read().await.storage.downloads);
     let now = chrono::Utc::now();
     portal::install(
@@ -214,18 +182,17 @@ pub async fn portal_install(
         &root,
         &product_id,
         &downloads.join("staging"),
-        &portal_appdata()?,
+        &state.portal_appdata()?,
         now,
     )
     .await?;
     portal::refresh_latest(&state.pool, &http, &root, &state.portal_latest).await?;
-    portal_view(&state).await
+    portal_view(state).await
 }
 
 /// Mở app đã cài (không cần phiên).
-#[tauri::command]
-pub async fn portal_open(state: State<'_, AppState>, product_id: String) -> CommandResult<()> {
+pub async fn portal_open(state: &AppState, product_id: String) -> CommandResult<()> {
     let root = portal::root_key()?;
-    let host = portal_host(&state).await;
+    let host = portal_host(state).await;
     Ok(portal::open(&state.pool, &host, &root, &product_id).await?)
 }
