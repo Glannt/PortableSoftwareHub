@@ -1,16 +1,18 @@
 //! Nối callback của Slint với backend. Việc nặng chạy trên tokio runtime nền,
 //! kết quả quay về luồng giao diện qua `upgrade_in_event_loop`.
 
+pub mod apps;
 pub mod shell;
 
 use crate::{state::AppState, AppWindow};
 use std::future::Future;
 
 /// Gắn mọi callback của giao diện. Gọi một lần, trước event loop.
-pub fn wire(window: &AppWindow, state: &AppState) {
+pub fn wire(window: &AppWindow, rt: &tokio::runtime::Handle, state: &AppState) {
     let theme = state.config.blocking_read().ui.theme;
     let window_state_path = state.config_path.with_file_name("window.toml");
     shell::wire(window, theme, window_state_path);
+    apps::wire(window, rt, state);
 }
 
 /// Chạy `fut` trên `rt`, rồi gọi `done` trên luồng giao diện nếu cửa sổ còn sống.

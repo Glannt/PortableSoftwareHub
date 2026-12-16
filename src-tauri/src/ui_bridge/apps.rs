@@ -1,0 +1,250 @@
+//! Trang Ứng dụng: đăng nhập portal, danh sách sản phẩm, Cài / Cập nhật / Mở, Làm mới, Đăng xuất.
+
+use super::run_async;
+use crate::{
+    application::portal::{PortalView, ProductView},
+    error::CommandResult,
+    services,
+    state::AppState,
+    view_model::{self, ProductAction},
+    AppWindow, Portal, ProductItem,
+};
+use slint::{ComponentHandle, ModelRc, VecModel};
+use std::{
+    future::Future,
+    pin::Pin,
+    sync::{Arc, Mutex},
+};
+use tokio::runtime::Handle;
+
+pub type OpFuture<T> = Pin<Box<dyn Future<Output = CommandResult<T>> + Send>>;
+
+/// Các thao tác portal mà trang gọi; bản thật là `services::portal_*`, test thay bằng mock.
+pub trait PortalOps: Send + Sync {
+    fn status(&self) -> OpFuture<PortalView>;
+    fn login(&self, account_id: String, password: String) -> OpFuture<PortalView>;
+    fn logout(&self) -> OpFuture<PortalView>;
+    fn refresh(&self) -> OpFuture<PortalView>;
+    fn install(&self, product_id: String) -> OpFuture<PortalView>;
+    fn open(&self, product_id: String) -> OpFuture<()>;
+}
+
+struct Services(AppState);
+
+impl PortalOps for Services {
+    fn status(&self) -> OpFuture<PortalView> {
+        let state = self.0.clone();
+        Box::pin(async move { services::portal_status(&state).await })
+    }
+    fn login(&self, account_id: String, password: String) -> OpFuture<PortalView> {
+        let state = self.0.clone();
+        Box::pin(async move { services::portal_login(&state, account_id, password).await })
+    }
+    fn logout(&self) -> OpFuture<PortalView> {
+        let state = self.0.clone();
+        Box::pin(async move { services::portal_logout(&state).await })
+    }
+    fn refresh(&self) -> OpFuture<PortalView> {
+        let state = self.0.clone();
+        Box::pin(async move { services::portal_refresh(&state).await })
+    }
+    fn install(&self, product_id: String) -> OpFuture<PortalView> {
+        let state = self.0.clone();
+        Box::pin(async move { services::portal_install(&state, product_id).await })
+    }
+    fn open(&self, product_id: String) -> OpFuture<()> {
+        let state = self.0.clone();
+        Box::pin(async move { services::portal_open(&state, product_id).await })
+    }
+}
+
+/// Gắn trang Ứng dụng với backend thật và tải trạng thái phiên lúc khởi động.
+pub fn wire(window: &AppWindow, rt: &Handle, state: &AppState) {
+    let ops: Arc<dyn PortalOps> = Arc::new(Services(state.clone()));
+    let products = wire_with(window, rt, ops.clone());
+    if begin(window) {
+        run_async(rt, window.as_weak(), ops.status(), move |w, r| {
+            apply_view(w, &products, r)
+        });
+    }
+}
+
+/// Danh sách đầy đủ (chưa lọc) theo phiên hiện tại; `Portal.products` là bản đã lọc.
+type Products = Arc<Mutex<Vec<ProductView>>>;
+
+/// Gắn các callback của `Portal` với `ops`. Không gọi gì lúc gắn.
+pub fn wire_with(window: &AppWindow, rt: &Handle, ops: Arc<dyn PortalOps>) -> Products {
+    let portal = window.global::<Portal>();
+    let products: Products = Arc::default();
+
+    portal.on_login({
+        let (weak, rt, ops, products) =
+            (window.as_weak(), rt.clone(), ops.clone(), products.clone());
+        move |account, password| {
+            let Some(w) = weak.upgrade() else { return };
+            let account = account.trim().to_string();
+            if account.is_empty() || password.is_empty() || !begin(&w) {
+                return;
+            }
+            // Mật khẩu chỉ đi qua tham số; xóa khỏi ô nhập trước khi gửi, thành công hay không.
+            w.global::<Portal>().set_password("".into());
+            let products = products.clone();
+            run_async(
+                &rt,
+                weak.clone(),
+                ops.login(account, password.into()),
+                move |w, r| apply_view(w, &products, r),
+            );
+        }
+    });
+
+    portal.on_install({
+        let (weak, rt, ops, products) =
+            (window.as_weak(), rt.clone(), ops.clone(), products.clone());
+        move |id| {
+            let Some(w) = weak.upgrade() else { return };
+            if !begin(&w) {
+                return;
+            }
+            let products = products.clone();
+            run_async(&rt, weak.clone(), ops.install(id.into()), move |w, r| {
+                apply_view(w, &products, r)
+            });
+        }
+    });
+
+    portal.on_logout({
+        let (weak, rt, ops, products) =
+            (window.as_weak(), rt.clone(), ops.clone(), products.clone());
+        move || {
+            let Some(w) = weak.upgrade() else { return };
+            if !begin(&w) {
+                return;
+            }
+            let products = products.clone();
+            run_async(&rt, weak.clone(), ops.logout(), move |w, r| {
+                apply_view(w, &products, r)
+            });
+        }
+    });
+
+    portal.on_refresh({
+        let (weak, rt, ops, products) =
+            (window.as_weak(), rt.clone(), ops.clone(), products.clone());
+        move || {
+            let Some(w) = weak.upgrade() else { return };
+            if !begin(&w) {
+                return;
+            }
+            let products = products.clone();
+            run_async(&rt, weak.clone(), ops.refresh(), move |w, r| match r {
+                // Mất mạng khi làm mới không phải lỗi: giữ danh sách và phiên đang hiện.
+                Err(e) if e.code == "PORTAL_NETWORK_UNAVAILABLE" => {
+                    w.global::<Portal>().set_busy(false)
+                }
+                r => apply_view(w, &products, r),
+            });
+        }
+    });
+
+    portal.on_open({
+        let (weak, rt, ops) = (window.as_weak(), rt.clone(), ops.clone());
+        move |id| {
+            let Some(w) = weak.upgrade() else { return };
+            if !begin(&w) {
+                return;
+            }
+            run_async(&rt, weak.clone(), ops.open(id.into()), |w, r| {
+                let portal = w.global::<Portal>();
+                if let Err(e) = r {
+                    portal.set_error(view_model::error_message(&e.code).into());
+                }
+                portal.set_busy(false);
+            });
+        }
+    });
+
+    portal.on_search({
+        let (weak, products) = (window.as_weak(), products.clone());
+        move |query| {
+            if let Some(w) = weak.upgrade() {
+                show_products(
+                    &w,
+                    &products.lock().unwrap_or_else(|e| e.into_inner()),
+                    &query,
+                );
+            }
+        }
+    });
+
+    products
+}
+
+/// Khóa trang cho một thao tác. `false` nếu đang có thao tác khác: bỏ qua lần bấm này.
+fn begin(w: &AppWindow) -> bool {
+    let portal = w.global::<Portal>();
+    if portal.get_busy() {
+        return false;
+    }
+    portal.set_busy(true);
+    portal.set_error("".into());
+    true
+}
+
+/// Ghi kết quả một thao tác lên `Portal`, rồi mở khóa.
+fn apply_view(w: &AppWindow, products: &Products, result: CommandResult<PortalView>) {
+    let portal = w.global::<Portal>();
+    match result {
+        Ok(view) => {
+            let name = view
+                .display_name
+                .clone()
+                .or_else(|| view.account_id.clone())
+                .unwrap_or_default();
+            portal.set_signed_in(view.account_id.is_some());
+            portal.set_account(name.as_str().into());
+            portal.set_account_initials(view_model::initials(&name).into());
+            portal.set_expires(
+                view.expires_at
+                    .as_deref()
+                    .map(view_model::format_expiry)
+                    .unwrap_or_default()
+                    .into(),
+            );
+            show_products(w, &view.products, &w.get_query());
+            *products.lock().unwrap_or_else(|e| e.into_inner()) = view.products;
+        }
+        Err(e) => portal.set_error(view_model::error_message(&e.code).into()),
+    }
+    portal.set_busy(false);
+}
+
+fn show_products(w: &AppWindow, all: &[ProductView], query: &str) {
+    let items: Vec<ProductItem> = view_model::filter_products(all, query)
+        .iter()
+        .map(product_item)
+        .collect();
+    w.global::<Portal>()
+        .set_products(ModelRc::new(VecModel::from(items)));
+}
+
+fn product_item(p: &ProductView) -> ProductItem {
+    let actions = view_model::product_actions(p);
+    ProductItem {
+        id: p.id.as_str().into(),
+        name: p.display_name.as_str().into(),
+        initials: view_model::initials(&p.display_name).into(),
+        hue: view_model::tile_hue(&p.id),
+        installed: p.installed_version.clone().unwrap_or_default().into(),
+        latest: p.latest_version.clone().unwrap_or_default().into(),
+        primary: match actions.first() {
+            Some(ProductAction::Update) => "update",
+            Some(ProductAction::Install) => "install",
+            Some(ProductAction::Open) => "open",
+            None => "",
+        }
+        .into(),
+        secondary_open: actions.contains(&ProductAction::Update)
+            && actions.contains(&ProductAction::Open),
+    }
+}

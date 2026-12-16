@@ -6,6 +6,7 @@ pub mod infrastructure;
 pub mod services;
 pub mod state;
 pub mod ui_bridge;
+pub mod view_model;
 pub mod window_layout;
 pub mod window_state;
 
@@ -16,7 +17,7 @@ use state::AppState;
 slint::include_modules!();
 
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
-    // Runtime sống suốt vòng đời app; Task sau dùng nó cho ui_bridge.
+    // Runtime sống suốt vòng đời app; ui_bridge chạy việc nặng trên nó.
     let rt = tokio::runtime::Runtime::new()?;
 
     let config_path = config::config_path()?;
@@ -42,7 +43,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let window = AppWindow::new()?;
-    ui_bridge::wire(&window, &state);
+    ui_bridge::wire(&window, rt.handle(), &state);
     // Cửa sổ tự hiện sau khi shell đặt xong vị trí; thoát khi shell gọi quit_event_loop.
     slint::run_event_loop_until_quit()?;
     drop(state);

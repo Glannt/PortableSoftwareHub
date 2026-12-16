@@ -1,0 +1,100 @@
+import { Theme } from "../theme.slint";
+import { PillButton } from "button.slint";
+
+export struct ProductItem {
+    id: string,
+    name: string,
+    initials: string,
+    hue: int,
+    installed: string,
+    latest: string,
+    // "install" | "update" | "open" | "" (không có nút)
+    primary: string,
+    secondary-open: bool,
+}
+
+// Thẻ ứng dụng 200×264: ô màu chữ viết tắt, tên, phiên bản, nút viên thuốc góc dưới phải.
+export component AppTile inherits Rectangle {
+    in property <ProductItem> item;
+    in property <bool> busy;
+    callback install(string);
+    callback open(string);
+
+    width: 200px;
+    height: 264px;
+    border-radius: 12px;
+    background: touch.has-hover ? Theme.glass-fill : transparent;
+    border-width: 1px;
+    border-color: Theme.glass-border;
+    accessible-role: groupbox;
+    accessible-label: item.name;
+
+    touch := TouchArea { }
+
+    VerticalLayout {
+        padding: 16px;
+        spacing: 8px;
+
+        Rectangle {
+            width: 96px;
+            height: 96px;
+            border-radius: 16px;
+            background: Theme.tile-hues[root.item.hue];
+
+            Text {
+                text: root.item.initials;
+                color: #3A2E2A;
+                font-size: 32px;
+                font-weight: 700;
+                accessible-role: none;
+            }
+        }
+
+        Text {
+            text: root.item.name;
+            color: Theme.text;
+            font-size: 14px;
+            font-weight: 600;
+            wrap: word-wrap;
+            overflow: elide;
+            max-height: 2 * 20px;
+            accessible-role: none;
+        }
+
+        Text {
+            text: root.item.installed != ""
+                ? (root.item.primary == "update" ? "Đã cài \{root.item.installed} · Mới \{root.item.latest}" : "Đã cài \{root.item.installed}")
+                : (root.item.latest != "" ? "Mới \{root.item.latest}" : "");
+            color: Theme.text-muted;
+            font-size: 12px;
+            overflow: elide;
+            accessible-role: none;
+        }
+
+        Rectangle { }
+
+        HorizontalLayout {
+            alignment: end;
+            spacing: 6px;
+
+            if root.item.secondary-open: PillButton {
+                text: "Mở";
+                primary: false;
+                enabled: !root.busy;
+                clicked => { root.open(root.item.id); }
+            }
+
+            if root.item.primary != "": PillButton {
+                text: root.item.primary == "install" ? "Cài" : root.item.primary == "update" ? "Cập nhật" : "Mở";
+                enabled: !root.busy;
+                clicked => {
+                    if (root.item.primary == "open") {
+                        root.open(root.item.id);
+                    } else {
+                        root.install(root.item.id);
+                    }
+                }
+            }
+        }
+    }
+}

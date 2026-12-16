@@ -1,6 +1,15 @@
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
-use portable_software_hub_lib::{AppWindow, Theme};
-use slint::{Brush, ComponentHandle};
+use portable_software_hub_lib::{
+    application::portal::PortalView,
+    error::AppErrorDto,
+    ui_bridge::apps::{wire_with, OpFuture, PortalOps},
+    AppWindow, Portal, ProductItem, Theme,
+};
+use slint::{Brush, ComponentHandle, Model, ModelRc, SharedString, VecModel};
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc, Mutex,
+};
 
 fn app() -> AppWindow {
     i_slint_backend_testing::init_no_event_loop();
@@ -32,4 +41,126 @@ fn opaque_glass_without_blur() {
         theme.get_glass_fill(),
         Brush::SolidColor(theme.get_glass_fill_opaque())
     );
+}
+
+/// Đếm số lần mỗi thao tác được gọi (lúc gọi, đồng bộ). Thao tác chưa giả lập thì
+/// không bao giờ xong, để kết quả không quay về event loop của test khác.
+#[derive(Default)]
+struct MockPortal {
+    logins: AtomicUsize,
+    installs: AtomicUsize,
+    refreshes: AtomicUsize,
+    last_password: Mutex<String>,
+}
+
+fn pending<T: Send + 'static>() -> OpFuture<T> {
+    Box::pin(std::future::pending())
+}
+
+impl PortalOps for MockPortal {
+    fn status(&self) -> OpFuture<PortalView> {
+        pending()
+    }
+    fn login(&self, _account_id: String, password: String) -> OpFuture<PortalView> {
+        self.logins.fetch_add(1, Ordering::SeqCst);
+        *self.last_password.lock().unwrap() = password;
+        pending()
+    }
+    fn logout(&self) -> OpFuture<PortalView> {
+        pending()
+    }
+    fn refresh(&self) -> OpFuture<PortalView> {
+        self.refreshes.fetch_add(1, Ordering::SeqCst);
+        Box::pin(std::future::ready(Err(AppErrorDto {
+            code: "PORTAL_NETWORK_UNAVAILABLE".into(),
+            message: "offline".into(),
+            retryable: true,
+            details: None,
+        })))
+    }
+    fn install(&self, _product_id: String) -> OpFuture<PortalView> {
+        self.installs.fetch_add(1, Ordering::SeqCst);
+        pending()
+    }
+    fn open(&self, _product_id: String) -> OpFuture<()> {
+        pending()
+    }
+}
+
+fn wired(app: &AppWindow) -> (tokio::runtime::Runtime, Arc<MockPortal>) {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let mock = Arc::new(MockPortal::default());
+    wire_with(app, rt.handle(), mock.clone());
+    (rt, mock)
+}
+
+#[test]
+fn apps_ignores_second_install_while_busy() {
+    let app = app();
+    let (_rt, mock) = wired(&app);
+    let portal = app.global::<Portal>();
+    portal.invoke_install("so-cai".into());
+    portal.invoke_install("so-cai".into());
+    assert_eq!(mock.installs.load(Ordering::SeqCst), 1);
+    assert!(portal.get_busy());
+}
+
+#[test]
+fn password_cleared_after_submit() {
+    let app = app();
+    let (_rt, mock) = wired(&app);
+    let portal = app.global::<Portal>();
+    app.set_page(1);
+    let field = ElementHandle::find_by_accessible_label(&app, "Mật khẩu")
+        .next()
+        .expect("password field");
+    field.set_accessible_value("bí-mật");
+    assert_eq!(portal.get_password(), "bí-mật");
+
+    portal.invoke_login("acc".into(), portal.get_password());
+
+    assert_eq!(portal.get_password(), "");
+    assert_eq!(mock.logins.load(Ordering::SeqCst), 1);
+    assert_eq!(*mock.last_password.lock().unwrap(), "bí-mật");
+}
+
+// Test duy nhất trong tệp có event loop (proxy của Slint là toàn cục theo tiến trình),
+// để kết quả async quay về qua `upgrade_in_event_loop` như khi chạy thật.
+#[test]
+fn refresh_offline_keeps_view_without_error() {
+    i_slint_backend_testing::init_integration_test_with_mock_time();
+    let app = AppWindow::new().unwrap();
+    let (_rt, mock) = wired(&app);
+    let portal = app.global::<Portal>();
+    portal.set_signed_in(true);
+    let item = ProductItem {
+        id: "so-cai".into(),
+        name: "Sổ Cái".into(),
+        primary: "open".into(),
+        ..Default::default()
+    };
+    portal.set_products(ModelRc::new(VecModel::from(vec![item.clone()])));
+
+    portal.invoke_refresh();
+    assert!(portal.get_busy());
+    run_until(&app, |app| !app.global::<Portal>().get_busy());
+
+    assert_eq!(mock.refreshes.load(Ordering::SeqCst), 1);
+    assert_eq!(portal.get_error(), SharedString::new());
+    let products: Vec<ProductItem> = portal.get_products().iter().collect();
+    assert_eq!(products, vec![item]);
+    assert!(portal.get_signed_in());
+}
+
+/// Chạy event loop của testing backend tới khi `done` đúng.
+fn run_until(app: &AppWindow, done: fn(&AppWindow) -> bool) {
+    fn poll(weak: slint::Weak<AppWindow>, done: fn(&AppWindow) -> bool) {
+        slint::invoke_from_event_loop(move || match weak.upgrade() {
+            Some(app) if !done(&app) => poll(weak, done),
+            _ => slint::quit_event_loop().unwrap(),
+        })
+        .unwrap();
+    }
+    poll(app.as_weak(), done);
+    slint::run_event_loop().unwrap();
 }
