@@ -19,6 +19,8 @@ pub struct AdminAccount {
     /// `ACTIVE` hoặc `BLOCKED`.
     pub status: String,
     pub permissions: Vec<String>,
+    /// Worker trước CR-039 không gửi trường này.
+    #[serde(default)]
     pub needs_activation: bool,
 }
 
@@ -53,6 +55,8 @@ async fn call(
         401 => PortalError::SignedOut,
         403 if code == "ACCOUNT_BLOCKED" => PortalError::AccountBlocked,
         403 => PortalError::Forbidden,
+        // Danh sách luôn có ở Worker CR-039; 404/405 khi đọc nghĩa là Worker cũ chưa deploy.
+        404 | 405 if method == "GET" => PortalError::ServerOutdated,
         400 | 404 | 405 => PortalError::BadRequest,
         _ => PortalError::NetworkUnavailable,
     };

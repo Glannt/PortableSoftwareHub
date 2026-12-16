@@ -84,6 +84,7 @@ export component HomePage inherits VerticalLayout {
 
             Text {
                 text: Portal.signed-in ? "Xin chào, \{Portal.account}" : "Chào mừng đến Portable Software Hub";
+                horizontal-stretch: 1;
                 color: Theme.text;
                 font-size: 18px;
                 font-weight: 600;
@@ -92,10 +93,14 @@ export component HomePage inherits VerticalLayout {
                 accessible-role: none;
             }
 
-            PillButton {
-                y: 2.5rem;
-                text: "Mở Ứng dụng";
-                clicked => { root.page = 1; }
+            // Nút nằm giữa theo chiều dọc; `y` trong layout bị bỏ qua.
+            VerticalLayout {
+                alignment: center;
+
+                PillButton {
+                    text: "Mở Ứng dụng";
+                    clicked => { root.page = 1; }
+                }
             }
         }
     }

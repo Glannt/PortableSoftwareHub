@@ -98,6 +98,7 @@ async fn worker_errors_map_to_codes() {
         (403, "ACCOUNT_BLOCKED", "PORTAL_ACCOUNT_BLOCKED"),
         (401, "LOGIN_FAILED", "PORTAL_SIGNED_OUT"),
         (400, "BAD_REQUEST", "PORTAL_BAD_REQUEST"),
+        (404, "NOT_FOUND", "PORTAL_SERVER_OUTDATED"),
         (500, "INTERNAL", "PORTAL_NETWORK_UNAVAILABLE"),
     ] {
         let http = Fake::reply(status, json!({ "code": code }));

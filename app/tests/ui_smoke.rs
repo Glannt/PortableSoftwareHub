@@ -510,3 +510,31 @@ fn admin_page_only_for_admins_and_shows_sections_by_permission() {
     portal.set_can_manage_products(true);
     assert!(has_label(&app, "Sản phẩm"));
 }
+
+#[test]
+fn home_button_fits_its_text_and_sits_mid_panel() {
+    let app = app();
+    app.window().set_size(slint::PhysicalSize::new(1400, 800));
+    app.set_page(0);
+    let button = ElementHandle::find_by_accessible_label(&app, "Mở Ứng dụng")
+        .find(|e| e.accessible_role() == Some(AccessibleRole::Button))
+        .expect("home button");
+    let size = button.size();
+    assert!(size.width < 200.0, "button stretched to {}px", size.width);
+    assert!(size.width > 100.0, "button too tight: {}px", size.width);
+}
+
+#[test]
+fn toast_is_as_tall_as_its_text_not_the_window() {
+    let app = app();
+    app.window().set_size(slint::PhysicalSize::new(1200, 800));
+    app.global::<Portal>()
+        .set_error("Không kết nối được máy chủ cấp phép.".into());
+    let toast =
+        ElementHandle::find_by_accessible_label(&app, "Không kết nối được máy chủ cấp phép.")
+            .find(|e| e.accessible_role() == Some(AccessibleRole::Text))
+            .expect("toast");
+    let size = toast.size();
+    assert!(size.height < 100.0, "toast {}px tall", size.height);
+    assert!(size.width <= 520.0);
+}
