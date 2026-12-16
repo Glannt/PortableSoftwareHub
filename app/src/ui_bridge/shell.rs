@@ -44,6 +44,8 @@ pub fn wire(window: &AppWindow, theme: ThemeMode, state_path: PathBuf) {
         ThemeMode::Light => 1,
         ThemeMode::Dark => 2,
     });
+    // Màu theme lúc khởi động đúng ngay, không fade từ theme hệ thống sang theme đã lưu.
+    theme_global.set_t(if theme_global.get_dark() { 1.0 } else { 0.0 });
     // Slint 1.19 không có API hỏi renderer đang chạy; app build với Skia, chỉ rơi về
     // software khi người dùng ép qua SLINT_BACKEND (vd. `winit-software`).
     theme_global.set_blur_supported(
