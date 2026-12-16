@@ -105,7 +105,8 @@ export component AppWindow inherits Window {
     }
 
     title: "Portable Software Hub";
-    icon: @image-url("icons/app.svg");
+    // Logo đen nền trong suốt: theme tối dùng bản đảo màu để không chìm vào nền.
+    icon: Theme.dark ? @image-url("icons/app-dark.svg") : @image-url("icons/app.svg");
     no-frame: true;
     background: transparent;
     min-width: 900px;
