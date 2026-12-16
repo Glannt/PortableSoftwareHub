@@ -25,6 +25,7 @@ export global Portal {
     in-out property <string> password;
     callback login(string, string);
     callback install(string);
+    callback uninstall(string);
     callback open(string);
     callback refresh();
     callback logout();
@@ -114,6 +115,7 @@ export component AppsPage inherits VerticalLayout {
                 item: item;
                 busy: Portal.busy;
                 install(id) => { Portal.install(id); }
+                uninstall(id) => { Portal.uninstall(id); }
                 open(id) => { Portal.open(id); }
             }
         }

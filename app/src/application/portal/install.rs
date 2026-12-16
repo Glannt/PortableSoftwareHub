@@ -15,6 +15,7 @@ use crate::{
             signature_probe_request, silent_argv,
         },
     },
+    view_model::fold,
 };
 use chrono::{DateTime, Utc};
 use ed25519_dalek::VerifyingKey;
@@ -39,10 +40,12 @@ const VERIFY_TIMEOUT_MS: u64 = 30_000;
 const INSTALL_TIMEOUT_MS: u64 = 600_000;
 pub const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct InstalledApp {
     pub version: String,
     pub exe: Option<PathBuf>,
+    /// Bộ gỡ NSIS (`UninstallString`); chạy với `/S`.
+    pub uninstaller: Option<PathBuf>,
 }
 
 /// Bản mới nhất theo manifest đã kiểm. Chỉ giữ trong bộ nhớ: mở PSH khi mất mạng thì chưa có,
@@ -119,22 +122,39 @@ impl AppHost for WindowsHost {
     }
 }
 
-/// Đọc `HKCU\<base>\<displayName>`: `DisplayVersion` là bản đã cài, `DisplayIcon` là tệp chạy.
-/// Không có khóa → `None` (chưa cài).
+/// Đọc `HKCU\<base>\<displayName>`: `DisplayVersion` là bản đã cài, `DisplayIcon` là tệp chạy,
+/// `UninstallString` là bộ gỡ.
+/// Không có khóa trùng tên thì tìm khóa có tên hoặc `DisplayName` giống khi bỏ dấu, không phân biệt
+/// hoa thường: bộ cài NSIS ghi `So Cai` dù danh mục ghi `Sổ Cái`. Không thấy → `None` (chưa cài).
 pub fn installed_app(base: &str, display_name: &str) -> Option<InstalledApp> {
     use winreg::{enums::HKEY_CURRENT_USER, RegKey};
     if display_name.is_empty() || display_name.contains(['\\', '/']) {
         return None;
     }
-    let key = RegKey::predef(HKEY_CURRENT_USER)
-        .open_subkey(format!(r"{base}\{display_name}"))
-        .ok()?;
+    let parent = RegKey::predef(HKEY_CURRENT_USER).open_subkey(base).ok()?;
+    let key = parent.open_subkey(display_name).ok().or_else(|| {
+        let wanted = fold(display_name);
+        parent
+            .enum_keys()
+            .filter_map(Result::ok)
+            .filter_map(|name| parent.open_subkey(&name).ok().map(|k| (name, k)))
+            .find(|(name, k)| {
+                fold(name) == wanted
+                    || k.get_value::<String, _>("DisplayName")
+                        .is_ok_and(|shown| fold(&shown) == wanted)
+            })
+            .map(|(_, k)| k)
+    })?;
     Some(InstalledApp {
         version: key.get_value("DisplayVersion").unwrap_or_default(),
         exe: key
             .get_value::<String, _>("DisplayIcon")
             .ok()
             .and_then(|raw| exe_from_display_icon(&raw)),
+        uninstaller: key
+            .get_value::<String, _>("UninstallString")
+            .ok()
+            .and_then(|raw| exe_from_command(&raw)),
     })
 }
 
@@ -149,6 +169,18 @@ pub fn exe_from_display_icon(raw: &str) -> Option<PathBuf> {
     }
     let s = s.trim_matches('"').trim();
     (!s.is_empty()).then(|| PathBuf::from(s))
+}
+
+/// `"C:\…\uninstall.exe" /x` → `C:\…\uninstall.exe`: tệp chạy của một dòng lệnh, bỏ đối số.
+/// Không có dấu nháy thì cả chuỗi là đường dẫn (đường dẫn có dấu cách vẫn đúng).
+pub fn exe_from_command(raw: &str) -> Option<PathBuf> {
+    let s = raw.trim();
+    let path = match s.strip_prefix('"') {
+        Some(rest) => rest.split('"').next().unwrap_or_default(),
+        None => s,
+    }
+    .trim();
+    (!path.is_empty()).then(|| PathBuf::from(path))
 }
 
 /// Tải manifest từ URL trong danh mục đã ký và kiểm bằng khóa phát hành của sản phẩm.
@@ -345,6 +377,50 @@ pub async fn open(
         ),
     };
     audit(pool, "portal.open", "user", product_id, status, meta).await;
+    result
+}
+
+/// Bộ gỡ NSIS báo xong trước khi gỡ hết (nó tự chép ra %TEMP% rồi chạy tiếp): chờ khóa registry mất.
+const UNINSTALL_WAIT: Duration = Duration::from_secs(60);
+const UNINSTALL_POLL: Duration = Duration::from_millis(500);
+
+/// Gỡ app đã cài bằng bộ gỡ của chính nó (`/S`); không cần phiên. Xong khi khóa Uninstall mất.
+pub async fn uninstall(
+    pool: &SqlitePool,
+    host: &impl AppHost,
+    root: &VerifyingKey,
+    product_id: &str,
+) -> AppResult<()> {
+    let (_, product) = find_product(pool, root, product_id).await?;
+    let installed = host.installed_app(&product.display_name);
+    let mut meta = json!({ "product": product_id, "from": installed.as_ref().map(|a| &a.version) });
+    let result = async {
+        let uninstaller = installed
+            .and_then(|a| a.uninstaller)
+            .filter(|e| e.is_file())
+            .ok_or_else(|| AppError::NotFound("Không tìm thấy bộ gỡ của app.".into()))?;
+        let argv = vec![uninstaller.to_string_lossy().into_owned(), "/S".into()];
+        if host.run_installer(argv).await? != 0 {
+            return Err(PortalError::UninstallFailed.into());
+        }
+        let deadline = tokio::time::Instant::now() + UNINSTALL_WAIT;
+        while host.installed_app(&product.display_name).is_some() {
+            if tokio::time::Instant::now() >= deadline {
+                return Err(PortalError::UninstallFailed.into());
+            }
+            tokio::time::sleep(UNINSTALL_POLL).await;
+        }
+        Ok::<(), AppError>(())
+    }
+    .await;
+    let status = match &result {
+        Ok(()) => "success",
+        Err(e) => {
+            meta["code"] = json!(e.code());
+            "failure"
+        }
+    };
+    audit(pool, "portal.uninstall", "user", product_id, status, meta).await;
     result
 }
 

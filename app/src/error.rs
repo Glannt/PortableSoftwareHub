@@ -88,6 +88,8 @@ pub enum PortalError {
     SignedOut,
     #[error("Cài đặt không hoàn tất.")]
     InstallFailed,
+    #[error("Gỡ cài đặt không hoàn tất.")]
+    UninstallFailed,
 }
 
 impl PortalError {
@@ -100,6 +102,7 @@ impl PortalError {
             Self::DocumentInvalid(_) => "PORTAL_DOCUMENT_INVALID",
             Self::SignedOut => "PORTAL_SIGNED_OUT",
             Self::InstallFailed => "PORTAL_INSTALL_FAILED",
+            Self::UninstallFailed => "PORTAL_UNINSTALL_FAILED",
         }
     }
 }

@@ -87,6 +87,9 @@ impl PortalOps for MockPortal {
         self.installs.fetch_add(1, Ordering::SeqCst);
         pending()
     }
+    fn uninstall(&self, _product_id: String) -> OpFuture<PortalView> {
+        pending()
+    }
     fn open(&self, _product_id: String) -> OpFuture<()> {
         pending()
     }

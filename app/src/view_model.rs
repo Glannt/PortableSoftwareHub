@@ -43,6 +43,7 @@ pub fn error_message(code: &str) -> String {
         "PORTAL_DOCUMENT_INVALID" => "Dữ liệu tải về không hợp lệ nên đã bị bỏ qua.".into(),
         "PORTAL_SIGNED_OUT" => "Bạn chưa đăng nhập.".into(),
         "PORTAL_INSTALL_FAILED" => "Cài đặt không hoàn tất. Hãy thử lại.".into(),
+        "PORTAL_UNINSTALL_FAILED" => "Gỡ cài đặt không hoàn tất. Hãy thử lại.".into(),
         _ => format!("Đã có lỗi ({code}). Hãy thử lại."),
     }
 }
@@ -122,6 +123,8 @@ mod tests {
             can_install: false,
             can_update: false,
             can_open: false,
+            can_uninstall: false,
+            icon_path: None,
         }
     }
 

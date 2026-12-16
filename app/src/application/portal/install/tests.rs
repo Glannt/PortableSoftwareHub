@@ -116,6 +116,8 @@ struct Host {
     exit_code: i64,
     runs: Mutex<Vec<Vec<String>>>,
     launched: Mutex<Vec<PathBuf>>,
+    /// Bộ gỡ xóa khóa Uninstall (false: giả lập bộ gỡ không gỡ hết).
+    uninstall_removes: bool,
 }
 impl Host {
     fn signed(signature: &'static str) -> Self {
@@ -124,6 +126,7 @@ impl Host {
             after_install: Some(InstalledApp {
                 version: "1.2.0".into(),
                 exe: None,
+                ..Default::default()
             }),
             ..Self::default()
         }
@@ -142,6 +145,19 @@ impl AppHost for Host {
         Ok(self.signature)
     }
     async fn run_installer(&self, argv: Vec<String>) -> AppResult<i64> {
+        let uninstaller = self
+            .installed
+            .lock()
+            .unwrap()
+            .as_ref()
+            .and_then(|a| a.uninstaller.clone());
+        if uninstaller.is_some_and(|u| u.as_os_str() == argv[0].as_str()) {
+            self.runs.lock().unwrap().push(argv);
+            if self.exit_code == 0 && self.uninstall_removes {
+                *self.installed.lock().unwrap() = None;
+            }
+            return Ok(self.exit_code);
+        }
         assert_eq!(std::fs::read(&argv[0]).unwrap(), INSTALLER);
         self.runs.lock().unwrap().push(argv);
         if self.exit_code == 0 {
@@ -341,6 +357,7 @@ async fn installed_version_must_match_manifest_after_install() {
     host.after_install = Some(InstalledApp {
         version: "1.1.0".into(),
         exe: None,
+        ..Default::default()
     });
     let err = e.install(&docs, &host).await.unwrap_err();
     assert_eq!(err.code(), "PORTAL_INSTALL_FAILED");
@@ -396,6 +413,7 @@ async fn view_fills_install_update_and_open_flags() {
     *host.installed.lock().unwrap() = Some(InstalledApp {
         version: "1.1.0".into(),
         exe: Some(exe),
+        ..Default::default()
     });
     let p = &view(&e.pool, &root(), now(), &host, &latest)
         .await
@@ -434,6 +452,7 @@ async fn open_launches_installed_exe_without_session() {
     *host.installed.lock().unwrap() = Some(InstalledApp {
         version: "1.2.0".into(),
         exe: Some(exe.clone()),
+        ..Default::default()
     });
     open(&e.pool, &host, &root(), "acc-soft").await.unwrap();
     assert_eq!(*host.launched.lock().unwrap(), vec![exe]);
@@ -464,8 +483,15 @@ fn registry_key_with_unicode_display_name_is_read() {
     key.set_value("DisplayVersion", &"1.2.0").unwrap();
     key.set_value("DisplayIcon", &r#""C:\Apps\Sổ Cái\so-cai.exe",0"#)
         .unwrap();
+    key.set_value("UninstallString", &r#""C:\Apps\Sổ Cái\uninstall.exe""#)
+        .unwrap();
     let found = installed_app(&base, "Sổ Cái");
     let missing = installed_app(&base, "Không Có");
+    // Khóa không dấu (như bộ cài NSIS ghi) vẫn khớp tên có dấu trong danh mục.
+    let (plain, _) = hkcu.create_subkey(format!(r"{base}\Phan Mem")).unwrap();
+    plain.set_value("DisplayVersion", &"0.1.0").unwrap();
+    let folded = installed_app(&base, "Phần Mềm").map(|a| a.version);
+    let not_prefix = installed_app(&base, "Phần Mềm Khác");
     let unsafe_name = installed_app(&base, r"..\Sổ Cái");
     hkcu.delete_subkey_all(&base).unwrap();
 
@@ -474,8 +500,113 @@ fn registry_key_with_unicode_display_name_is_read() {
         Some(InstalledApp {
             version: "1.2.0".into(),
             exe: Some(PathBuf::from(r"C:\Apps\Sổ Cái\so-cai.exe")),
+            uninstaller: Some(PathBuf::from(r"C:\Apps\Sổ Cái\uninstall.exe")),
         })
     );
     assert_eq!(missing, None);
+    assert_eq!(folded.as_deref(), Some("0.1.0"));
+    assert_eq!(not_prefix, None);
     assert_eq!(unsafe_name, None);
+}
+
+#[test]
+fn uninstall_command_gives_exe_without_arguments() {
+    assert_eq!(
+        exe_from_command(r#""C:\Apps\Sổ Cái\uninstall.exe" /currentuser"#),
+        Some(PathBuf::from(r"C:\Apps\Sổ Cái\uninstall.exe"))
+    );
+    assert_eq!(
+        exe_from_command(r"C:\Apps\So Cai\uninstall.exe"),
+        Some(PathBuf::from(r"C:\Apps\So Cai\uninstall.exe"))
+    );
+    assert_eq!(exe_from_command(r#" "" "#), None);
+}
+
+/// App đã cài có tệp chạy và bộ gỡ thật trên đĩa (tệp rỗng).
+fn installed_with_uninstaller(e: &Env) -> InstalledApp {
+    let exe = e.dir.path().join("so-cai.exe");
+    let uninstaller = e.dir.path().join("uninstall.exe");
+    std::fs::write(&exe, b"").unwrap();
+    std::fs::write(&uninstaller, b"").unwrap();
+    InstalledApp {
+        version: "1.2.0".into(),
+        exe: Some(exe),
+        uninstaller: Some(uninstaller),
+    }
+}
+
+#[tokio::test]
+async fn view_offers_uninstall_and_icon_only_when_files_exist() {
+    let e = env(&["acc-soft:ledger.read"]).await;
+    let latest: LatestCache = Default::default();
+    let host = Host::default();
+    let p = &view(&e.pool, &root(), now(), &host, &latest)
+        .await
+        .unwrap()
+        .products[0];
+    assert!(!p.can_uninstall && p.icon_path.is_none());
+
+    let app = installed_with_uninstaller(&e);
+    let exe = app.exe.clone().unwrap();
+    *host.installed.lock().unwrap() = Some(app);
+    let p = &view(&e.pool, &root(), now(), &host, &latest)
+        .await
+        .unwrap()
+        .products[0];
+    assert!(p.can_uninstall);
+    assert_eq!(p.icon_path.as_deref(), Some(exe.to_string_lossy().as_ref()));
+}
+
+#[tokio::test]
+async fn uninstall_runs_silent_uninstaller_without_session_and_audits() {
+    let e = env(&["acc-soft:ledger.read"]).await;
+    crate::application::portal::logout(&e.pool).await.unwrap();
+    let host = Host {
+        uninstall_removes: true,
+        ..Host::default()
+    };
+    let app = installed_with_uninstaller(&e);
+    let uninstaller = app.uninstaller.clone().unwrap();
+    *host.installed.lock().unwrap() = Some(app);
+
+    uninstall(&e.pool, &host, &root(), "acc-soft")
+        .await
+        .unwrap();
+
+    assert_eq!(
+        host.runs(),
+        vec![vec![
+            uninstaller.to_string_lossy().into_owned(),
+            "/S".into()
+        ]]
+    );
+    assert!(host.installed.lock().unwrap().is_none());
+    let status: String =
+        sqlx::query_scalar("SELECT status FROM audit_events WHERE event_type = 'portal.uninstall'")
+            .fetch_one(&e.pool)
+            .await
+            .unwrap();
+    assert_eq!(status, "success");
+}
+
+#[tokio::test]
+async fn uninstall_without_uninstaller_or_with_failing_one_is_an_error() {
+    let e = env(&["acc-soft:ledger.read"]).await;
+    let host = Host::default();
+    let err = uninstall(&e.pool, &host, &root(), "acc-soft")
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), AppError::NotFound(String::new()).code());
+    assert!(host.runs().is_empty());
+
+    let host = Host {
+        exit_code: 2,
+        ..Host::default()
+    };
+    *host.installed.lock().unwrap() = Some(installed_with_uninstaller(&e));
+    let err = uninstall(&e.pool, &host, &root(), "acc-soft")
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), "PORTAL_UNINSTALL_FAILED");
+    assert!(host.installed.lock().unwrap().is_some());
 }

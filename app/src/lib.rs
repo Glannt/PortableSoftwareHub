@@ -10,7 +10,7 @@ pub mod view_model;
 pub mod window_layout;
 pub mod window_state;
 
-use application::{portal, provider, storage};
+use application::{provider, storage};
 use state::AppState;
 
 slint::include_modules!();
@@ -32,15 +32,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     tracing::info!(?db_path, ?config_path, "backend initialized");
 
-    let portal_pool = pool.clone();
     let state = AppState::new(pool, config, config_path, db_path);
-    let portal_latest = state.portal_latest.clone();
-
-    // Làm mới vé Worker ở nền (không chặn khởi động), rồi mỗi 6 giờ.
-    if let Some(appdata) = dirs::data_dir() {
-        rt.spawn(portal::run_background(portal_pool, appdata, portal_latest));
-    }
-
     let window = AppWindow::new()?;
     ui_bridge::wire(&window, rt.handle(), &state);
     // Cửa sổ tự hiện sau khi shell đặt xong vị trí; thoát khi shell gọi quit_event_loop.

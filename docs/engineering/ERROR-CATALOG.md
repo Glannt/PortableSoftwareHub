@@ -85,3 +85,4 @@ Ngoại lệ về format: lỗi portal dùng mã chữ `PORTAL_*` (ổn định,
 | `PORTAL_DOCUMENT_INVALID` | Danh mục/manifest/vé không qua kiểm chữ ký hoặc quá lớn; bộ cài lệch SHA-256 hoặc chữ ký Authenticode hỏng | Không | Không lưu, giữ bản lưu cũ |
 | `PORTAL_SIGNED_OUT` | Chưa đăng nhập (kể cả làm mới trả 401: phiên PSH bị xóa) | Không | Đăng nhập |
 | `PORTAL_INSTALL_FAILED` | Cài đặt không hoàn tất (bộ cài thoát khác 0, hoặc sau khi cài không thấy đúng phiên bản trong khóa Uninstall) | Không | Thử lại; tệp tạm đã bị xóa |
+| `PORTAL_UNINSTALL_FAILED` | Gỡ cài đặt không hoàn tất (bộ gỡ thoát khác 0, hoặc sau 60 giây khóa Uninstall vẫn còn) | Không | Thử lại, hoặc gỡ trong Settings của Windows |
