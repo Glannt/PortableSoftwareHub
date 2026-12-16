@@ -290,7 +290,7 @@ fn grant_rows(providers: &[ProviderDescriptor]) -> ModelRc<GrantRow> {
     ModelRc::new(VecModel::from(rows))
 }
 
-/// Chép từ `CAPABILITY_LABELS` (src/lib/types.ts).
+/// Nhãn quyền, chép từ giao diện Vue cũ.
 fn capability_label(cap: ProviderCapability) -> &'static str {
     match cap {
         ProviderCapability::Search => "Tìm kiếm",

@@ -1,10 +1,12 @@
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use portable_software_hub_lib::{
     application::portal::PortalView,
+    config::ThemeMode,
     error::AppErrorDto,
     ui_bridge::{
         apps::{wire_with, OpFuture, PortalOps},
         settings::{apply_saved_roots, wire_manifest},
+        shell::wire as wire_shell,
     },
     AppWindow, Portal, ProductItem, SettingsData, Theme,
 };
@@ -153,6 +155,22 @@ fn refresh_offline_keeps_view_without_error() {
     let products: Vec<ProductItem> = portal.get_products().iter().collect();
     assert_eq!(products, vec![item]);
     assert!(portal.get_signed_in());
+}
+
+#[test]
+fn close_is_blocked_while_portal_busy() {
+    let app = app();
+    let path = std::env::temp_dir().join(format!("psh-close-{}.toml", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    wire_shell(&app, ThemeMode::System, path.clone());
+    let portal = app.global::<Portal>();
+    portal.set_busy(true);
+
+    app.invoke_close_window();
+
+    // Không lưu cửa sổ nghĩa là không đi tới bước thoát.
+    assert!(!path.exists());
+    assert_eq!(portal.get_error(), "Đang xử lý, hãy chờ xong rồi đóng.");
 }
 
 /// Chạy event loop của testing backend tới khi `done` đúng.

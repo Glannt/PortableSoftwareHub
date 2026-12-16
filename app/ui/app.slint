@@ -95,7 +95,7 @@ export component AppWindow inherits Window {
                         }
 
                         if root.page == 0: HomePage { page <=> root.page; }
-                        if root.page == 1: AppsPage { }
+                        if root.page == 1: AppsPage { query: root.query; }
                         if root.page == 2: SettingsPage { }
                         if root.page == 3: AboutPage { version: root.app-version; }
                     }

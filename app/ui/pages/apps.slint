@@ -33,6 +33,8 @@ export global Portal {
 }
 
 export component AppsPage inherits VerticalLayout {
+    // Chữ trong ô tìm kiếm, để chọn câu khi danh sách rỗng.
+    in property <string> query;
     spacing: 16px;
     alignment: start;
 
@@ -96,7 +98,7 @@ export component AppsPage inherits VerticalLayout {
         title: "Ứng dụng của bạn";
 
         if Portal.products.length == 0: Text {
-            text: "Chưa có ứng dụng nào cho tài khoản này.";
+            text: root.query != "" ? "Không có ứng dụng nào khớp với tìm kiếm." : "Chưa có ứng dụng nào cho tài khoản này.";
             color: Theme.text-muted;
             font-size: 13px;
         }

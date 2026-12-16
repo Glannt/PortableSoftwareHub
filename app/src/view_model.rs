@@ -31,7 +31,7 @@ pub fn product_actions(p: &ProductView) -> Vec<ProductAction> {
     .collect()
 }
 
-/// Câu tiếng Việt theo mã lỗi (chép từ `src/lib/portal.ts`).
+/// Câu tiếng Việt theo mã lỗi (chép từ giao diện Vue cũ).
 pub fn error_message(code: &str) -> String {
     match code {
         "PORTAL_LOGIN_FAILED" => "Sai tài khoản hoặc mật khẩu.".into(),

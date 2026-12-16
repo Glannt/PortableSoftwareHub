@@ -3,7 +3,7 @@
 use crate::{
     config::ThemeMode,
     window_state::{self, MonitorRect, WindowState},
-    AppWindow, Theme,
+    AppWindow, Portal, Theme,
 };
 use slint::winit_030::winit::{
     event::WindowEvent,
@@ -117,12 +117,26 @@ pub fn wire(window: &AppWindow, theme: ThemeMode, state_path: PathBuf) {
             let _ = slint::quit_event_loop();
         })
     };
-    let on_close = save_and_quit.clone();
-    window.on_close_window(move || on_close());
-    window.window().on_close_requested(move || {
-        save_and_quit();
-        CloseRequestResponse::HideWindow
+    // Thoát lúc portal đang chạy sẽ giết installer giữa chừng (kill_on_drop) nên chặn lại.
+    let try_quit: Rc<dyn Fn() -> CloseRequestResponse> = {
+        let weak = window.as_weak();
+        Rc::new(move || {
+            if let Some(app) = weak.upgrade() {
+                let portal = app.global::<Portal>();
+                if portal.get_busy() {
+                    portal.set_error("Đang xử lý, hãy chờ xong rồi đóng.".into());
+                    return CloseRequestResponse::KeepWindowShown;
+                }
+            }
+            save_and_quit();
+            CloseRequestResponse::HideWindow
+        })
+    };
+    let on_close = try_quit.clone();
+    window.on_close_window(move || {
+        on_close();
     });
+    window.window().on_close_requested(move || try_quit());
 
     let weak = window.as_weak();
     let spawned = slint::spawn_local(async move {

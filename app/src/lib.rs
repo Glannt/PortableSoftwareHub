@@ -11,7 +11,6 @@ pub mod window_layout;
 pub mod window_state;
 
 use application::{portal, provider, storage};
-use error::AppError;
 use state::AppState;
 
 slint::include_modules!();
@@ -49,9 +48,4 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     drop(state);
     drop(rt);
     Ok(())
-}
-
-/// Dùng cho test integration: đảm bảo mọi lỗi có mã ổn định.
-pub fn error_code(error: &AppError) -> &'static str {
-    error.code()
 }
