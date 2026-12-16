@@ -444,3 +444,32 @@ fn home_tile_opens_detail_on_apps_page() {
     assert_eq!(app.get_page(), 1);
     assert_eq!(portal.get_detail_id(), "so-cai");
 }
+
+#[test]
+fn theme_tab_slides_first_and_applies_theme_after() {
+    let app = app();
+    let applied = Arc::new(Mutex::new(Vec::new()));
+    app.global::<SettingsData>().on_set_theme({
+        let applied = applied.clone();
+        move |mode| applied.lock().unwrap().push(mode)
+    });
+    app.global::<Theme>().set_mode(2);
+    app.set_page(2);
+    slint::platform::update_timers_and_animations();
+    let tab = |label: &str| {
+        ElementHandle::find_by_accessible_label(&app, label)
+            .find(|e| e.accessible_role() == Some(AccessibleRole::Tab))
+            .unwrap()
+    };
+
+    tab("Ice-cream").invoke_accessible_default_action();
+    slint::platform::update_timers_and_animations();
+    assert_eq!(tab("Ice-cream").accessible_item_selected(), Some(true));
+    assert!(
+        applied.lock().unwrap().is_empty(),
+        "theme waits for the slide"
+    );
+
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(350));
+    assert_eq!(*applied.lock().unwrap(), vec![1]);
+}

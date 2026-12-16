@@ -16,49 +16,38 @@ export struct GrantRow {
     granted: bool,
 }
 
-// Một tab chọn theme: icon + chữ; chọn thì gọi `SettingsData.set-theme(mode)`.
+// Tab chọn theme chỉ có icon; nhãn tiếng Việt nằm ở accessible-label. Nhóm tab quyết định tab nào
+// được chọn (`selected`) và nhận lần bấm (`pick`). Nền accent không nằm ở
+// đây mà là một ô chung trượt giữa các tab (xem nhóm tab trong SettingsPage).
 component ThemeTab inherits Rectangle {
     in property <image> icon;
     in property <string> text;
     in property <int> mode;
-    property <bool> selected: Theme.mode == root.mode;
+    in property <bool> selected;
+    callback pick(int);
 
+    width: 40px;
     height: 30px;
     border-radius: 15px;
-    background: root.selected ? Theme.accent : (touch.has-hover ? Theme.glass-fill : transparent);
-    animate background { duration: 120ms; }
+    background: !root.selected && touch.has-hover ? Theme.glass-fill : transparent;
+    animate background { duration: 150ms; easing: ease-in-out; }
     accessible-role: tab;
     accessible-label: root.text;
     accessible-item-selected: root.selected;
-    accessible-action-default => { SettingsData.set-theme(root.mode); }
+    accessible-action-default => { root.pick(root.mode); }
 
     touch := TouchArea {
         mouse-cursor: pointer;
-        clicked => { SettingsData.set-theme(root.mode); }
+        clicked => { root.pick(root.mode); }
     }
 
-    HorizontalLayout {
-        padding-left: 12px;
-        padding-right: 14px;
-        spacing: 6px;
-
-        Image {
-            source: root.icon;
-            width: 15px;
-            height: 15px;
-            y: (root.height - self.height) / 2;
-            colorize: root.selected ? Theme.accent-text : Theme.text;
-            accessible-role: none;
-        }
-
-        Text {
-            text: root.text;
-            color: root.selected ? Theme.accent-text : Theme.text;
-            font-size: 13px;
-            font-weight: 600;
-            vertical-alignment: center;
-            accessible-role: none;
-        }
+    Image {
+        source: root.icon;
+        width: 16px;
+        height: 16px;
+        colorize: root.selected ? Theme.accent-text : Theme.text;
+        animate colorize { duration: 320ms; easing: ease-in-out; }
+        accessible-role: none;
     }
 }
 
@@ -98,7 +87,9 @@ component RootField inherits VerticalLayout {
         text <=> root.text;
     }
 
-    Hint { text: root.hint; }
+    Hint {
+        text: root.hint;
+    }
 }
 
 component Card inherits GlassPanel {
@@ -129,20 +120,107 @@ export component SettingsPage inherits VerticalLayout {
         HorizontalLayout {
             alignment: start;
 
-            // Nhóm tab theme: một ô nền kính, tab đang chọn tô accent.
-            Rectangle {
-                border-radius: 18px;
+            // Nhóm tab theme: ô nền kính; ô accent trượt tới tab đang chọn (ease-in-out).
+            // Trượt trước, đổi theme sau khi trượt xong: đổi theme vẽ lại cả cửa sổ, làm cùng lúc
+            // thì khung hình nặng, ô accent nhảy thẳng sang tab mới thay vì trượt.
+            group := Rectangle {
+                // Tab đang được chọn trên giao diện; Theme.mode theo sau khi ô trượt xong.
+                property <int> picked: Theme.mode;
+                property <duration> slide: 320ms;
+                // Vị trí ô accent tính theo animation-tick() (`animate x` không chạy ở đây trên app
+                // thật): đi từ `from` tới `picked` theo ease-in-out cubic; `settled` thì ngừng đọc tick.
+                property <float> from: Theme.mode;
+                property <duration> started;
+                property <bool> settled: true;
+                property <float> t: Math.clamp((animation-tick() - self.started) / self.slide, 0, 1);
+                property <float> eased: self.t < 0.5 ? 4 * self.t * self.t * self.t : 1 - Math.pow(2 - 2 * self.t, 3) / 2;
+                property <float> position: self.settled ? self.picked : self.from + (self.picked - self.from) * self.eased;
+                property <length> pad: 3px;
+                property <length> gap: 2px;
+                width: 3 * 40px + 2 * self.gap + 2 * self.pad;
+                height: 30px + 2 * self.pad;
+                border-radius: self.height / 2;
                 border-width: 1px;
                 border-color: Theme.glass-border;
                 background: Theme.glass-fill;
 
-                HorizontalLayout {
-                    padding: 3px;
-                    spacing: 2px;
+                apply := Timer {
+                    interval: group.slide;
+                    running: false;
+                    triggered => {
+                        self.running = false;
+                        group.settled = true;
+                        SettingsData.set-theme(group.picked);
+                    }
+                }
 
-                    ThemeTab { icon: @image-url("../icons/monitor.svg"); text: "Theo hệ thống"; mode: 0; }
-                    ThemeTab { icon: @image-url("../icons/sun.svg"); text: "Ice-cream"; mode: 1; }
-                    ThemeTab { icon: @image-url("../icons/moon.svg"); text: "Charcoal"; mode: 2; }
+                Rectangle {
+                    x: parent.pad + group.position * (40px + parent.gap);
+                    y: parent.pad;
+                    width: 40px;
+                    height: 30px;
+                    border-radius: 15px;
+                    background: Theme.accent;
+                    animate background { duration: group.slide; easing: ease-in-out; }
+                }
+
+                HorizontalLayout {
+                    padding: parent.pad;
+                    spacing: parent.gap;
+
+                    ThemeTab {
+                        icon: @image-url("../icons/monitor.svg");
+                        text: "Theo hệ thống";
+                        mode: 0;
+                        selected: group.picked == 0;
+                        pick(m) => {
+                            if (m != group.picked) {
+                                // Bắt đầu từ chỗ ô đang đứng, kể cả khi đang trượt dở.
+                                group.from = group.position;
+                                group.started = animation-tick();
+                                group.settled = false;
+                                group.picked = m;
+                                apply.running = false;
+                                apply.running = true;
+                            }
+                        }
+                    }
+
+                    ThemeTab {
+                        icon: @image-url("../icons/sun.svg");
+                        text: "Ice-cream";
+                        mode: 1;
+                        selected: group.picked == 1;
+                        pick(m) => {
+                            if (m != group.picked) {
+                                // Bắt đầu từ chỗ ô đang đứng, kể cả khi đang trượt dở.
+                                group.from = group.position;
+                                group.started = animation-tick();
+                                group.settled = false;
+                                group.picked = m;
+                                apply.running = false;
+                                apply.running = true;
+                            }
+                        }
+                    }
+
+                    ThemeTab {
+                        icon: @image-url("../icons/moon.svg");
+                        text: "Charcoal";
+                        mode: 2;
+                        selected: group.picked == 2;
+                        pick(m) => {
+                            if (m != group.picked) {
+                                // Bắt đầu từ chỗ ô đang đứng, kể cả khi đang trượt dở.
+                                group.from = group.position;
+                                group.started = animation-tick();
+                                group.settled = false;
+                                group.picked = m;
+                                apply.running = false;
+                                apply.running = true;
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -152,14 +230,45 @@ export component SettingsPage inherits VerticalLayout {
         title: "Thư mục lưu trữ";
 
         Card {
-            Hint { text: "Mọi đường dẫn được kiểm tra trước khi ghi cấu hình."; }
+            Hint {
+                text: "Mọi đường dẫn được kiểm tra trước khi ghi cấu hình.";
+            }
 
-            apps := RootField { label: "Ứng dụng"; hint: "Ứng dụng do Hub quản lý"; text: SettingsData.roots[0]; }
-            downloads := RootField { label: "Tải về"; hint: "Tệp đang tải và đã tải xong"; text: SettingsData.roots[1]; }
-            cache := RootField { label: "Bộ nhớ đệm"; hint: "Siêu dữ liệu provider, biểu tượng"; text: SettingsData.roots[2]; }
-            backups := RootField { label: "Sao lưu"; hint: "Chính sách sao lưu của từng bản cài"; text: SettingsData.roots[3]; }
-            repository := RootField { label: "Kho"; hint: "Manifest tự tạo"; text: SettingsData.roots[4]; }
-            logs := RootField { label: "Nhật ký"; hint: "Nhật ký hoạt động của ứng dụng"; text: SettingsData.roots[5]; }
+            apps := RootField {
+                label: "Ứng dụng";
+                hint: "Ứng dụng do Hub quản lý";
+                text: SettingsData.roots[0];
+            }
+
+            downloads := RootField {
+                label: "Tải về";
+                hint: "Tệp đang tải và đã tải xong";
+                text: SettingsData.roots[1];
+            }
+
+            cache := RootField {
+                label: "Bộ nhớ đệm";
+                hint: "Siêu dữ liệu provider, biểu tượng";
+                text: SettingsData.roots[2];
+            }
+
+            backups := RootField {
+                label: "Sao lưu";
+                hint: "Chính sách sao lưu của từng bản cài";
+                text: SettingsData.roots[3];
+            }
+
+            repository := RootField {
+                label: "Kho";
+                hint: "Manifest tự tạo";
+                text: SettingsData.roots[4];
+            }
+
+            logs := RootField {
+                label: "Nhật ký";
+                hint: "Nhật ký hoạt động của ứng dụng";
+                text: SettingsData.roots[5];
+            }
 
             HorizontalLayout {
                 alignment: start;
@@ -167,7 +276,14 @@ export component SettingsPage inherits VerticalLayout {
                 PillButton {
                     text: "Lưu cấu hình";
                     clicked => {
-                        SettingsData.save-roots([apps.text, downloads.text, cache.text, backups.text, repository.text, logs.text]);
+                        SettingsData.save-roots([
+                            apps.text,
+                            downloads.text,
+                            cache.text,
+                            backups.text,
+                            repository.text,
+                            logs.text
+                        ]);
                     }
                 }
             }
@@ -214,7 +330,9 @@ export component SettingsPage inherits VerticalLayout {
                             accessible-role: none;
                         }
 
-                        Hint { text: "Mức tin cậy: \{row.trust == "official" ? "chính thức" : row.trust == "trusted" ? "tin cậy" : row.trust == "community" ? "cộng đồng" : "chưa tin cậy"}"; }
+                        Hint {
+                            text: "Mức tin cậy: \{row.trust == "official" ? "chính thức" : row.trust == "trusted" ? "tin cậy" : row.trust == "community" ? "cộng đồng" : "chưa tin cậy"}";
+                        }
                     }
 
                     PillButton {
@@ -246,7 +364,9 @@ export component SettingsPage inherits VerticalLayout {
         title: "Kiểm tra manifest";
 
         Card {
-            Hint { text: "Dùng để kiểm tra manifest trước khi đưa vào kho; không tự động áp dụng."; }
+            Hint {
+                text: "Dùng để kiểm tra manifest trước khi đưa vào kho; không tự động áp dụng.";
+            }
 
             manifest := TextEdit {
                 height: 160px;
