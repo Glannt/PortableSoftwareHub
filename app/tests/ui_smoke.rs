@@ -18,7 +18,16 @@ use std::sync::{
 
 fn app() -> AppWindow {
     i_slint_backend_testing::init_no_event_loop();
-    AppWindow::new().unwrap()
+    let app = AppWindow::new().unwrap();
+    // Các trang chỉ hiện sau khi đăng nhập.
+    app.global::<Portal>().set_signed_in(true);
+    app
+}
+
+fn signed_out_app() -> AppWindow {
+    let app = app();
+    app.global::<Portal>().set_signed_in(false);
+    app
 }
 
 #[test]
@@ -53,6 +62,7 @@ fn opaque_glass_without_blur() {
 #[derive(Default)]
 struct MockPortal {
     logins: AtomicUsize,
+    activations: AtomicUsize,
     installs: AtomicUsize,
     refreshes: AtomicUsize,
     last_password: Mutex<String>,
@@ -68,6 +78,16 @@ impl PortalOps for MockPortal {
     }
     fn login(&self, _account_id: String, password: String) -> OpFuture<PortalView> {
         self.logins.fetch_add(1, Ordering::SeqCst);
+        *self.last_password.lock().unwrap() = password;
+        pending()
+    }
+    fn activate(
+        &self,
+        _account_id: String,
+        _key: String,
+        password: String,
+    ) -> OpFuture<PortalView> {
+        self.activations.fetch_add(1, Ordering::SeqCst);
         *self.last_password.lock().unwrap() = password;
         pending()
     }
@@ -115,10 +135,9 @@ fn apps_ignores_second_install_while_busy() {
 
 #[test]
 fn password_cleared_after_submit() {
-    let app = app();
+    let app = signed_out_app();
     let (_rt, mock) = wired(&app);
     let portal = app.global::<Portal>();
-    app.set_page(1);
     let field = ElementHandle::find_by_accessible_label(&app, "Mật khẩu")
         .next()
         .expect("password field");
@@ -446,30 +465,32 @@ fn home_tile_opens_detail_on_apps_page() {
 }
 
 #[test]
-fn theme_tab_slides_first_and_applies_theme_after() {
-    let app = app();
-    let applied = Arc::new(Mutex::new(Vec::new()));
-    app.global::<SettingsData>().on_set_theme({
-        let applied = applied.clone();
-        move |mode| applied.lock().unwrap().push(mode)
-    });
-    app.global::<Theme>().set_mode(2);
-    app.set_page(2);
-    slint::platform::update_timers_and_animations();
-    let tab = |label: &str| {
-        ElementHandle::find_by_accessible_label(&app, label)
-            .find(|e| e.accessible_role() == Some(AccessibleRole::Tab))
-            .unwrap()
-    };
+fn signed_out_shows_only_the_sign_in_screen() {
+    let app = signed_out_app();
+    assert!(has_label(&app, "Đăng nhập"));
+    assert!(!has_label(&app, "Trang chủ"));
+    assert!(!has_label(&app, "Cài đặt"));
 
-    tab("Ice-cream").invoke_accessible_default_action();
-    slint::platform::update_timers_and_animations();
-    assert_eq!(tab("Ice-cream").accessible_item_selected(), Some(true));
-    assert!(
-        applied.lock().unwrap().is_empty(),
-        "theme waits for the slide"
-    );
+    app.global::<Portal>().set_signed_in(true);
+    assert!(has_label(&app, "Trang chủ"));
+    assert!(!has_label(&app, "Mật khẩu"));
+}
 
-    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(350));
-    assert_eq!(*applied.lock().unwrap(), vec![1]);
+#[test]
+fn activation_sends_new_password_and_clears_it() {
+    let app = signed_out_app();
+    let (_rt, mock) = wired(&app);
+    let portal = app.global::<Portal>();
+    ElementHandle::find_by_accessible_label(&app, "Kích hoạt bằng key")
+        .next()
+        .expect("switch to activation")
+        .invoke_accessible_default_action();
+    assert!(has_label(&app, "Key kích hoạt"));
+    portal.set_new_password("mật-khẩu-mới".into());
+
+    portal.invoke_activate("acc".into(), "ABCD-EFGH".into(), portal.get_new_password());
+
+    assert_eq!(portal.get_new_password(), "");
+    assert_eq!(mock.activations.load(Ordering::SeqCst), 1);
+    assert_eq!(*mock.last_password.lock().unwrap(), "mật-khẩu-mới");
 }

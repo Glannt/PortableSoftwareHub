@@ -90,6 +90,10 @@ pub enum PortalError {
     InstallFailed,
     #[error("Gỡ cài đặt không hoàn tất.")]
     UninstallFailed,
+    #[error("Key kích hoạt không đúng, đã dùng hoặc đã hết hạn.")]
+    ActivationFailed,
+    #[error("Dữ liệu gửi lên không hợp lệ.")]
+    BadRequest,
 }
 
 impl PortalError {
@@ -103,6 +107,8 @@ impl PortalError {
             Self::SignedOut => "PORTAL_SIGNED_OUT",
             Self::InstallFailed => "PORTAL_INSTALL_FAILED",
             Self::UninstallFailed => "PORTAL_UNINSTALL_FAILED",
+            Self::ActivationFailed => "PORTAL_ACTIVATION_FAILED",
+            Self::BadRequest => "PORTAL_BAD_REQUEST",
         }
     }
 }

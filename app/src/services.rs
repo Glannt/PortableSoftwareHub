@@ -146,8 +146,26 @@ pub async fn portal_login(
     portal_view(state).await
 }
 
-/// Chỉ xóa phiên PSH; vé đã giao cho app giữ nguyên (app tự đăng xuất riêng).
+/// Kích hoạt tài khoản bằng key quản trị viên cấp, đặt mật khẩu mới, rồi vào như đăng nhập.
+pub async fn portal_activate(
+    state: &AppState,
+    account_id: String,
+    key: String,
+    password: String,
+) -> CommandResult<portal::PortalView> {
+    let root = portal::root_key()?;
+    let http = ReqwestPortalHttp::new(DOC_TIMEOUT).map_err(AppError::from)?;
+    let now = chrono::Utc::now();
+    portal::activate(&state.pool, &http, &root, &account_id, &key, &password, now).await?;
+    portal::publish(&state.pool, &http, &root, &state.portal_appdata()?, now).await;
+    portal::refresh_latest(&state.pool, &http, &root, &state.portal_latest).await?;
+    portal_view(state).await
+}
+
+/// Xóa phiên PSH và đăng xuất các app: báo `psh-portal.signout` vào hộp thư của chúng (CR-039).
 pub async fn portal_logout(state: &AppState) -> CommandResult<portal::PortalView> {
+    let root = portal::root_key()?;
+    portal::revoke_delivered(&state.pool, &root, &state.portal_appdata()?).await?;
     portal::logout(&state.pool).await?;
     portal_view(state).await
 }
@@ -203,9 +221,20 @@ pub async fn portal_uninstall(
     portal_view(state).await
 }
 
-/// Mở app đã cài (không cần phiên).
+/// Mở app đã cài. Giao lại vé đang có trước (app mới cài từ ngoài Hub, hoặc app đã xóa vé),
+/// để app mở ra là vào luôn; lỗi giao vé không chặn việc mở.
 pub async fn portal_open(state: &AppState, product_id: String) -> CommandResult<()> {
     let root = portal::root_key()?;
+    if let Err(e) = portal::deliver_from_store(
+        &state.pool,
+        &root,
+        &state.portal_appdata()?,
+        chrono::Utc::now(),
+    )
+    .await
+    {
+        tracing::warn!(code = e.code(), "portal ticket delivery before open failed");
+    }
     let host = portal_host(state).await;
     Ok(portal::open(&state.pool, &host, &root, &product_id).await?)
 }

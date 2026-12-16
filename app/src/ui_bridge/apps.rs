@@ -27,6 +27,7 @@ pub type OpFuture<T> = Pin<Box<dyn Future<Output = CommandResult<T>> + Send>>;
 pub trait PortalOps: Send + Sync {
     fn status(&self) -> OpFuture<PortalView>;
     fn login(&self, account_id: String, password: String) -> OpFuture<PortalView>;
+    fn activate(&self, account_id: String, key: String, password: String) -> OpFuture<PortalView>;
     fn logout(&self) -> OpFuture<PortalView>;
     fn refresh(&self) -> OpFuture<PortalView>;
     fn install(&self, product_id: String) -> OpFuture<PortalView>;
@@ -44,6 +45,10 @@ impl PortalOps for Services {
     fn login(&self, account_id: String, password: String) -> OpFuture<PortalView> {
         let state = self.0.clone();
         Box::pin(async move { services::portal_login(&state, account_id, password).await })
+    }
+    fn activate(&self, account_id: String, key: String, password: String) -> OpFuture<PortalView> {
+        let state = self.0.clone();
+        Box::pin(async move { services::portal_activate(&state, account_id, key, password).await })
     }
     fn logout(&self) -> OpFuture<PortalView> {
         let state = self.0.clone();
@@ -143,6 +148,29 @@ pub fn wire_with(window: &AppWindow, rt: &Handle, ops: Arc<dyn PortalOps>) -> Pr
                 &rt,
                 weak.clone(),
                 ops.login(account, password.into()),
+                move |w, r| apply_view(w, &products, r),
+            );
+        }
+    });
+
+    portal.on_activate({
+        let (weak, rt, ops, products) =
+            (window.as_weak(), rt.clone(), ops.clone(), products.clone());
+        move |account, key, password| {
+            let Some(w) = weak.upgrade() else { return };
+            let (account, key) = (account.trim().to_string(), key.trim().to_string());
+            if account.is_empty() || key.is_empty() || password.is_empty() || !begin(&w) {
+                return;
+            }
+            // Như đăng nhập: key và mật khẩu mới chỉ đi qua tham số, xóa khỏi ô nhập ngay.
+            let portal = w.global::<Portal>();
+            portal.set_password("".into());
+            portal.set_new_password("".into());
+            let products = products.clone();
+            run_async(
+                &rt,
+                weak.clone(),
+                ops.activate(account, key, password.into()),
                 move |w, r| apply_view(w, &products, r),
             );
         }
@@ -266,7 +294,7 @@ fn apply_view(w: &AppWindow, products: &Products, result: CommandResult<PortalVi
                 .clone()
                 .or_else(|| view.account_id.clone())
                 .unwrap_or_default();
-            portal.set_signed_in(view.account_id.is_some());
+            portal.set_signed_in(view.signed_in);
             portal.set_account(name.as_str().into());
             portal.set_account_initials(view_model::initials(&name).into());
             portal.set_expires(
