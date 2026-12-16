@@ -1,4 +1,5 @@
 import { Theme } from "../theme.slint";
+import { Portal } from "../pages/apps.slint";
 
 component NavItem inherits Rectangle {
     in property <image> icon;
@@ -72,6 +73,13 @@ export component NavRail inherits Rectangle {
             label: "Ứng dụng";
             selected: root.page == 1;
             clicked => { root.page = 1; }
+        }
+
+        if Portal.can-manage-accounts || Portal.can-manage-products: NavItem {
+            icon: @image-url("../icons/shield.svg");
+            label: "Quản trị";
+            selected: root.page == 4;
+            clicked => { root.page = 4; }
         }
 
         Rectangle { }

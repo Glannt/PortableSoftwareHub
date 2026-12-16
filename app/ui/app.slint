@@ -9,8 +9,9 @@ import { HomePage, HomeData } from "pages/home.slint";
 import { SettingsPage, SettingsData, GrantRow } from "pages/settings.slint";
 import { AboutPage } from "pages/about.slint";
 import { SignInPage } from "pages/sign-in.slint";
+import { AdminPage, Admin, AccountRow, PermRow, ProductRow } from "pages/admin.slint";
 
-export { Theme, Portal, ProductItem, HomeData, SettingsData, GrantRow }
+export { Theme, Portal, ProductItem, HomeData, SettingsData, GrantRow, Admin, AccountRow, PermRow, ProductRow }
 
 // Vùng mép để đổi kích thước. `direction` theo thứ tự winit ResizeDirection:
 // 0 East, 1 North, 2 NorthEast, 3 NorthWest, 4 South, 5 SouthEast, 6 SouthWest, 7 West.
@@ -58,7 +59,7 @@ component Backdrop inherits Rectangle {
 }
 
 export component AppWindow inherits Window {
-    // 0 Trang chủ, 1 Ứng dụng, 2 Cài đặt, 3 Giới thiệu.
+    // 0 Trang chủ, 1 Ứng dụng, 2 Cài đặt, 3 Giới thiệu, 4 Quản trị.
     in-out property <int> page: 0;
     in-out property <string> query;
     // Phiên bản app (CARGO_PKG_VERSION), Rust đặt lúc khởi động.
@@ -125,7 +126,7 @@ export component AppWindow inherits Window {
                         alignment: start;
 
                         Text {
-                            text: root.page == 0 ? "Trang chủ" : root.page == 1 ? "Ứng dụng" : root.page == 2 ? "Cài đặt" : "Giới thiệu";
+                            text: root.page == 0 ? "Trang chủ" : root.page == 1 ? "Ứng dụng" : root.page == 2 ? "Cài đặt" : root.page == 3 ? "Giới thiệu" : "Quản trị";
                             color: Theme.text;
                             font-size: 24px;
                             font-weight: 600;
@@ -136,6 +137,7 @@ export component AppWindow inherits Window {
                         if root.page == 1: AppsPage { query: root.query; }
                         if root.page == 2: SettingsPage { }
                         if root.page == 3: AboutPage { version: root.app-version; }
+                        if root.page == 4: AdminPage { }
                     }
                 }
             }

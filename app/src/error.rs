@@ -94,6 +94,8 @@ pub enum PortalError {
     ActivationFailed,
     #[error("Dữ liệu gửi lên không hợp lệ.")]
     BadRequest,
+    #[error("Tài khoản không có quyền làm việc này.")]
+    Forbidden,
 }
 
 impl PortalError {
@@ -109,6 +111,7 @@ impl PortalError {
             Self::UninstallFailed => "PORTAL_UNINSTALL_FAILED",
             Self::ActivationFailed => "PORTAL_ACTIVATION_FAILED",
             Self::BadRequest => "PORTAL_BAD_REQUEST",
+            Self::Forbidden => "PORTAL_FORBIDDEN",
         }
     }
 }

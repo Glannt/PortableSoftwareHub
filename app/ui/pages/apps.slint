@@ -9,6 +9,10 @@ export { ProductItem }
 // Trạng thái portal; Rust (ui_bridge/apps.rs) đặt các property và xử lý callback.
 export global Portal {
     in property <bool> signed-in;
+    // Quyền quản trị trong vé (CR-039).
+    in property <bool> is-owner;
+    in property <bool> can-manage-accounts;
+    in property <bool> can-manage-products;
     in property <string> account;
     in property <string> account-initials;
     in property <string> expires;

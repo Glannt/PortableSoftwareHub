@@ -238,3 +238,86 @@ pub async fn portal_open(state: &AppState, product_id: String) -> CommandResult<
     let host = portal_host(state).await;
     Ok(portal::open(&state.pool, &host, &root, &product_id).await?)
 }
+
+fn worker_http() -> CommandResult<ReqwestPortalHttp> {
+    Ok(ReqwestPortalHttp::new(DOC_TIMEOUT).map_err(AppError::from)?)
+}
+
+pub async fn admin_accounts(state: &AppState) -> CommandResult<Vec<portal::admin::AdminAccount>> {
+    Ok(portal::admin::list_accounts(&state.pool, &worker_http()?).await?)
+}
+
+pub async fn admin_create_account(
+    state: &AppState,
+    id: String,
+    display_name: String,
+    password: Option<String>,
+    permissions: Vec<String>,
+) -> CommandResult<Option<portal::admin::Activation>> {
+    Ok(portal::admin::create_account(
+        &state.pool,
+        &worker_http()?,
+        &id,
+        &display_name,
+        password.as_deref(),
+        &permissions,
+    )
+    .await?)
+}
+
+pub async fn admin_update_account(
+    state: &AppState,
+    id: String,
+    change: serde_json::Value,
+) -> CommandResult<()> {
+    Ok(portal::admin::update_account(&state.pool, &worker_http()?, &id, change).await?)
+}
+
+pub async fn admin_new_key(
+    state: &AppState,
+    id: String,
+) -> CommandResult<portal::admin::Activation> {
+    Ok(portal::admin::new_activation_key(&state.pool, &worker_http()?, &id).await?)
+}
+
+pub async fn admin_permission_choices(
+    state: &AppState,
+    owner: bool,
+) -> CommandResult<(
+    Vec<portal::admin::PermChoice>,
+    Vec<portal::admin::RoleChoice>,
+)> {
+    Ok(portal::admin::permission_choices(&state.pool, &portal::root_key()?, owner).await?)
+}
+
+pub async fn admin_products(state: &AppState) -> CommandResult<Vec<portal::admin::AdminProduct>> {
+    Ok(portal::admin::list_products(&state.pool, &worker_http()?).await?)
+}
+
+/// Nơi lưu khóa riêng phát hành tạo trong Hub: `%USERPROFILE%\PortableHub\release-keys`.
+fn release_key_dir() -> CommandResult<std::path::PathBuf> {
+    Ok(dirs::home_dir()
+        .ok_or_else(|| AppError::Config("không xác định được thư mục người dùng".into()))?
+        .join("PortableHub")
+        .join("release-keys"))
+}
+
+/// Lưu sản phẩm. `new_key` (luôn đúng khi thêm mới): tạo khóa phát hành trên máy này và gửi
+/// khóa công khai; trả đường dẫn tệp khóa riêng. Lưu lên Worker lỗi thì tệp khóa vẫn còn, vô hại.
+pub async fn admin_save_product(
+    state: &AppState,
+    mut product: license_format::Product,
+    create: bool,
+    new_key: bool,
+) -> CommandResult<Option<String>> {
+    let key_path = if create || new_key {
+        let (public, path) =
+            portal::admin::generate_release_key(&release_key_dir()?, product.id.as_str())?;
+        product.release_key = public;
+        Some(path.to_string_lossy().into_owned())
+    } else {
+        None
+    };
+    portal::admin::save_product(&state.pool, &worker_http()?, &product, create, new_key).await?;
+    Ok(key_path)
+}

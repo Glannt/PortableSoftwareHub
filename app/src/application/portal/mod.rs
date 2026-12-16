@@ -66,6 +66,12 @@ pub struct PortalView {
     pub expires_at: Option<String>,
     /// Có vé còn hạn: vào được Hub kể cả khi mất mạng (CR-039 Q-39.5).
     pub signed_in: bool,
+    /// Vé có `portal:owner`.
+    pub is_owner: bool,
+    /// Vé có `portal:owner` hoặc `portal:admin`: thấy trang Quản lý tài khoản.
+    pub can_manage_accounts: bool,
+    /// Vé có `portal:owner` hoặc `portal:products`: thấy trang Sản phẩm.
+    pub can_manage_products: bool,
     pub products: Vec<ProductView>,
 }
 
@@ -390,6 +396,14 @@ pub async fn view(
             view.expires_at = Some((t.issued_at + TICKET_TTL).to_rfc3339());
             if !t.expired {
                 view.signed_in = true;
+                let has = |code: &str| {
+                    t.permissions
+                        .iter()
+                        .any(|p| p.product.as_str() == "portal" && p.code == code)
+                };
+                view.is_owner = has("owner");
+                view.can_manage_accounts = view.is_owner || has("admin");
+                view.can_manage_products = view.is_owner || has("products");
                 permissions = t.permissions;
             }
         }
@@ -583,6 +597,7 @@ pub async fn sync(
     Ok(())
 }
 
+pub mod admin;
 mod install;
 pub use install::{
     exe_from_command, exe_from_display_icon, fetch_manifest, install, installed_app, open,
