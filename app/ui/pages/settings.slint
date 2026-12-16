@@ -16,13 +16,15 @@ export struct GrantRow {
     granted: bool,
 }
 
-// Tab chọn theme chỉ có icon; nhãn tiếng Việt nằm ở accessible-label. Nền accent không nằm ở
+// Tab chọn theme chỉ có icon; nhãn tiếng Việt nằm ở accessible-label. Nhóm tab quyết định tab nào
+// được chọn (`selected`) và nhận lần bấm (`pick`). Nền accent không nằm ở
 // đây mà là một ô chung trượt giữa các tab (xem nhóm tab trong SettingsPage).
 component ThemeTab inherits Rectangle {
     in property <image> icon;
     in property <string> text;
     in property <int> mode;
-    property <bool> selected: Theme.mode == root.mode;
+    in property <bool> selected;
+    callback pick(int);
 
     width: 40px;
     height: 30px;
@@ -32,11 +34,11 @@ component ThemeTab inherits Rectangle {
     accessible-role: tab;
     accessible-label: root.text;
     accessible-item-selected: root.selected;
-    accessible-action-default => { SettingsData.set-theme(root.mode); }
+    accessible-action-default => { root.pick(root.mode); }
 
     touch := TouchArea {
         mouse-cursor: pointer;
-        clicked => { SettingsData.set-theme(root.mode); }
+        clicked => { root.pick(root.mode); }
     }
 
     Image {
@@ -119,7 +121,20 @@ export component SettingsPage inherits VerticalLayout {
             alignment: start;
 
             // Nhóm tab theme: ô nền kính; ô accent trượt tới tab đang chọn (ease-in-out).
-            Rectangle {
+            // Trượt trước, đổi theme sau khi trượt xong: đổi theme vẽ lại cả cửa sổ, làm cùng lúc
+            // thì khung hình nặng, ô accent nhảy thẳng sang tab mới thay vì trượt.
+            group := Rectangle {
+                // Tab đang được chọn trên giao diện; Theme.mode theo sau khi ô trượt xong.
+                property <int> picked: Theme.mode;
+                property <duration> slide: 320ms;
+                // Vị trí ô accent tính theo animation-tick() (`animate x` không chạy ở đây trên app
+                // thật): đi từ `from` tới `picked` theo ease-in-out cubic; `settled` thì ngừng đọc tick.
+                property <float> from: Theme.mode;
+                property <duration> started;
+                property <bool> settled: true;
+                property <float> t: Math.clamp((animation-tick() - self.started) / self.slide, 0, 1);
+                property <float> eased: self.t < 0.5 ? 4 * self.t * self.t * self.t : 1 - Math.pow(2 - 2 * self.t, 3) / 2;
+                property <float> position: self.settled ? self.picked : self.from + (self.picked - self.from) * self.eased;
                 property <length> pad: 3px;
                 property <length> gap: 2px;
                 width: 3 * 40px + 2 * self.gap + 2 * self.pad;
@@ -129,15 +144,24 @@ export component SettingsPage inherits VerticalLayout {
                 border-color: Theme.glass-border;
                 background: Theme.glass-fill;
 
+                apply := Timer {
+                    interval: group.slide;
+                    running: false;
+                    triggered => {
+                        self.running = false;
+                        group.settled = true;
+                        SettingsData.set-theme(group.picked);
+                    }
+                }
+
                 Rectangle {
-                    x: parent.pad + Theme.mode * (40px + parent.gap);
+                    x: parent.pad + group.position * (40px + parent.gap);
                     y: parent.pad;
                     width: 40px;
                     height: 30px;
                     border-radius: 15px;
                     background: Theme.accent;
-                    animate x { duration: 320ms; easing: ease-in-out; }
-                    animate background { duration: 320ms; easing: ease-in-out; }
+                    animate background { duration: group.slide; easing: ease-in-out; }
                 }
 
                 HorizontalLayout {
@@ -148,18 +172,54 @@ export component SettingsPage inherits VerticalLayout {
                         icon: @image-url("../icons/monitor.svg");
                         text: "Theo hệ thống";
                         mode: 0;
+                        selected: group.picked == 0;
+                        pick(m) => {
+                            if (m != group.picked) {
+                                // Bắt đầu từ chỗ ô đang đứng, kể cả khi đang trượt dở.
+                                group.from = group.position;
+                                group.started = animation-tick();
+                                group.settled = false;
+                                group.picked = m;
+                                apply.running = false;
+                                apply.running = true;
+                            }
+                        }
                     }
 
                     ThemeTab {
                         icon: @image-url("../icons/sun.svg");
                         text: "Ice-cream";
                         mode: 1;
+                        selected: group.picked == 1;
+                        pick(m) => {
+                            if (m != group.picked) {
+                                // Bắt đầu từ chỗ ô đang đứng, kể cả khi đang trượt dở.
+                                group.from = group.position;
+                                group.started = animation-tick();
+                                group.settled = false;
+                                group.picked = m;
+                                apply.running = false;
+                                apply.running = true;
+                            }
+                        }
                     }
 
                     ThemeTab {
                         icon: @image-url("../icons/moon.svg");
                         text: "Charcoal";
                         mode: 2;
+                        selected: group.picked == 2;
+                        pick(m) => {
+                            if (m != group.picked) {
+                                // Bắt đầu từ chỗ ô đang đứng, kể cả khi đang trượt dở.
+                                group.from = group.position;
+                                group.started = animation-tick();
+                                group.settled = false;
+                                group.picked = m;
+                                apply.running = false;
+                                apply.running = true;
+                            }
+                        }
                     }
                 }
             }
