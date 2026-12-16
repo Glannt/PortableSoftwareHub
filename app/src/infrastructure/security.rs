@@ -50,8 +50,10 @@ pub fn signature_allowed(status: &str, release_signed: bool) -> bool {
 /// script hay arg lấy từ manifest từ xa.
 pub fn signature_probe_request(path: &str, timeout_ms: u64) -> ProcessRequest {
     let escaped = path.replace('\'', "''");
+    // Nạp module từ $PSHOME: mở Hub từ PowerShell 7 thì `PSModulePath` có module của PS7 đứng trước,
+    // Windows PowerShell 5.1 nạp nhầm bản đó và `Get-AuthenticodeSignature` lỗi (exit 1, stdout rỗng).
     let script = format!(
-        "$s = Get-AuthenticodeSignature -LiteralPath '{escaped}'; if ($s.Status -eq 'Valid') {{ 'VALID' }} elseif ($s.Status -eq 'NotSigned') {{ 'NOTSIGNED' }} else {{ $s.Status.ToString() }}"
+        "Import-Module -Name (Join-Path $PSHOME 'Modules\\Microsoft.PowerShell.Security'); $s = Get-AuthenticodeSignature -LiteralPath '{escaped}'; if ($s.Status -eq 'Valid') {{ 'VALID' }} elseif ($s.Status -eq 'NotSigned') {{ 'NOTSIGNED' }} else {{ $s.Status.ToString() }}"
     );
     ProcessRequest {
         executable: "powershell.exe".into(),
@@ -138,5 +140,27 @@ mod tests {
         assert_eq!(request.args.len(), 4);
         assert!(!request.requires_elevation);
         assert!(request.args[3].contains("Get-AuthenticodeSignature"));
+    }
+
+    #[tokio::test]
+    async fn signature_probe_reads_a_signed_system_file() {
+        let windir = std::env::var("WINDIR").unwrap_or_else(|_| r"C:\Windows".into());
+        let exe = std::path::Path::new(&windir).join("explorer.exe");
+        let request = signature_probe_request(&exe.to_string_lossy(), 30_000);
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let out = crate::infrastructure::provider::process::execute(
+            &request,
+            &["powershell.exe".to_string()],
+            false,
+            &cancel,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            parse_authenticode_output(&out.stdout),
+            "verified",
+            "{}",
+            out.stderr
+        );
     }
 }
