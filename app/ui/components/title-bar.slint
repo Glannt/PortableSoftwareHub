@@ -49,7 +49,7 @@ export component TitleBar inherits Rectangle {
         }
 
         SearchBox {
-            visible: Portal.signed-in;
+            visible: Portal.signed-in && !Portal.loading;
             y: (root.height - self.height) / 2;
             width: 420px;
             text <=> root.query;
@@ -64,6 +64,7 @@ export component TitleBar inherits Rectangle {
                 // Icon tĩnh ẩn đi khi đang xoay (Image bên dưới thay chỗ).
                 icon: Portal.busy ? @image-url("") : @image-url("../icons/refresh-cw.svg");
                 label: "Làm mới";
+                visible: !Portal.loading;
                 height: 48px;
                 border-radius: 0;
                 enabled: !Portal.busy;
@@ -83,7 +84,7 @@ export component TitleBar inherits Rectangle {
                 }
             }
 
-            if Portal.signed-in: IconButton {
+            if Portal.signed-in && !Portal.loading: IconButton {
                 y: (root.height - self.height) / 2;
                 width: 36px;
                 height: 32px;

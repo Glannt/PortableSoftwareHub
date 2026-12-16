@@ -76,12 +76,17 @@ impl PortalOps for Services {
 pub fn wire(window: &AppWindow, rt: &Handle, state: &AppState) {
     let ops: Arc<dyn PortalOps> = Arc::new(Services(state.clone()));
     let products = wire_with(window, rt, ops.clone());
+    // Trang Sync tới khi biết phiên (và đồng bộ xong nếu đã đăng nhập): không lóe form đăng nhập.
+    window.global::<Portal>().set_loading(true);
     if begin(window) {
         // Hiện ngay bản đã lưu (không mạng), rồi làm mới vé + manifest để có nút Cài / Cập nhật.
         let (weak, rt2, ops2, products2) =
             (window.as_weak(), rt.clone(), ops.clone(), products.clone());
         run_async(rt, window.as_weak(), ops.status(), move |w, r| {
             apply_view(w, &products, r);
+            if !w.global::<Portal>().get_signed_in() {
+                w.global::<Portal>().set_loading(false);
+            }
             quiet_refresh(w, &rt2, ops2.clone(), products2.clone());
             schedule_refresh(weak, rt2, ops2, products2);
         });
@@ -115,12 +120,16 @@ fn quiet_refresh(w: &AppWindow, rt: &Handle, ops: Arc<dyn PortalOps>, products: 
     if !begin(w) {
         return;
     }
-    run_async(rt, w.as_weak(), ops.refresh(), move |w, r| match r {
-        Ok(view) => apply_view(w, &products, Ok(view)),
-        Err(e) => {
-            tracing::info!(code = %e.code, "portal refresh skipped");
-            w.global::<Portal>().set_busy(false);
+    run_async(rt, w.as_weak(), ops.refresh(), move |w, r| {
+        match r {
+            Ok(view) => apply_view(w, &products, Ok(view)),
+            Err(e) => {
+                tracing::info!(code = %e.code, "portal refresh skipped");
+                w.global::<Portal>().set_busy(false);
+            }
         }
+        // Lần đồng bộ đầu (thành công hay lỗi mạng) xong thì rời trang Sync.
+        w.global::<Portal>().set_loading(false);
     });
 }
 

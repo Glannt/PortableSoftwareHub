@@ -45,10 +45,12 @@ export component PillButton inherits Rectangle {
     in property <string> label;
     property <bool> icon-only: root.text == "" && root.icon.width > 0;
     in property <bool> primary: true;
+    // Chỗ chật (thẻ ứng dụng 240px, hai nút một hàng): padding hẹp, thấp hơn.
+    in property <bool> compact;
     in property <bool> enabled: true;
     callback clicked();
 
-    height: 30px;
+    height: root.compact ? 30px : 34px;
     min-width: root.icon-only ? self.height : 64px;
     // Vừa chữ: layout không kéo nút giãn ra chiếm chỗ trống.
     horizontal-stretch: 0;
@@ -79,8 +81,9 @@ export component PillButton inherits Rectangle {
     }
 
     if !root.icon-only: HorizontalLayout {
-        padding-left: root.icon.width > 0 ? 16px : 20px;
-        padding-right: 20px;
+        // ~2rem mỗi bên: nút vừa chữ nhưng không chật.
+        padding-left: root.compact ? (root.icon.width > 0 ? 12px : 16px) : (root.icon.width > 0 ? 24px : 32px);
+        padding-right: root.compact ? 16px : 32px;
         spacing: 6px;
 
         if root.icon.width > 0: Image {
