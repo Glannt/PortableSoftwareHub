@@ -8,8 +8,8 @@
 
 | Thành phần | Vị trí | Ghi chú |
 |---|---|---|
-| Desktop shell | `app/ui/app.slint`, `app/ui/components/`, `app/ui/pages/` | (Lịch sử, Vue; đã thay bằng Slint, xem mục 6c) |
-| Design system | `app/ui/theme.slint` | (Lịch sử; xem mục 6c) |
+| Desktop shell | `app/ui/app.slint`, `app/ui/components/`, `app/ui/pages/` | Slint (trước đây Vue; xem mục 6c) |
+| Design system | `app/ui/theme.slint` | Slint (trước đây Tailwind/shadcn-vue; xem mục 6c) |
 | State/IPC client | `src/stores/app.ts`, `src/lib/ipc.ts`, `src/lib/types.ts` | Error envelope `ok/data` / `ok/error`, Tauri scan/provider events |
 | Config | `app/src/config.rs` | `config.toml`; privacy tracking **mặc định tắt**; `ProviderConfig` (allowlist gồm `choco.exe`, file URL flag, timeout, `webUrls` do user nhập); `ScanConfig.targets` lưu danh sách thư mục quét; `load_or_init` tự bổ sung entry allowlist mới cho config.toml cũ |
 | Database | `app/migrations/0001…0008_*.sql` | 8 migrations; `provider_capability_grants`, audit append-only, `0008` bổ sung field consent/hash/command cho `update_jobs` |
@@ -20,7 +20,7 @@
 | Provider domain | `domain/provider.rs`, `domain/adoption.rs` | 9 capability, trust policy, DTO grant/strategy/adoption/version |
 | Provider infra | `infrastructure/provider/{builtin,manifest,process}.rs` | 3 builtin provider, manifest validator, CLI boundary |
 | Provider service | `application/provider.rs` | Seed, grant, strategy ranking, adoption preview/adopt/revoke/list, version check local-only, process audit |
-| IPC commands | `app/src/commands/mod.rs`, `app/src/lib.rs` | 41 command snake_case (16 M1/M2 + 14 M3 + 4 UX patch + 2 web lookup + 5 M4 inventory/pipeline) |
+| IPC commands | `src-tauri/src/commands/mod.rs`, `src-tauri/src/lib.rs` (Lịch sử; nay `app/src/services.rs`, xem mục 6c) | 41 command snake_case (16 M1/M2 + 14 M3 + 4 UX patch + 2 web lookup + 5 M4 inventory/pipeline) |
 | Error model | `app/src/error.rs` | `E-PROV-*`, `E-PROC-*`, `E-ADP-*`; `AppErrorDto` có `details?` |
 | Identity | `app/src/domain/ids.rs`, `time.rs` | `new_id()`, millis → ISO UTC |
 | CI | `.github/workflows/ci.yml` | cargo fmt/clippy/test --locked trong `app/` |
@@ -71,9 +71,9 @@ Events đã emit: `scan://progress`, `scan://completed`, `scan://cancelled`, `sc
 
 | Gate | Kết quả |
 |---|---|
-| `cargo fmt --manifest-path app/Cargo.toml --check` | pass |
-| `cargo clippy --manifest-path app/Cargo.toml --all-targets -- -D warnings` | pass |
-| `cargo test --manifest-path app/Cargo.toml --all-targets` | 87 passed, 0 failed |
+| `cargo fmt --manifest-path src-tauri/Cargo.toml --check` | pass |
+| `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings` | pass |
+| `cargo test --manifest-path src-tauri/Cargo.toml --all-targets` | 87 passed, 0 failed |
 | `npm run typecheck` | pass |
 | `npm test` | 34 passed (IPC + provider store + UX patch + window/display + version/web + suggestion + URL config + auto inventory config + gated pipeline store) |
 | `npm run build` | pass (`dist/`) |

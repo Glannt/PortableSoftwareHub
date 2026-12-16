@@ -206,7 +206,7 @@ ArtCraftProvider
 | Manifest validator | `app/src/infrastructure/provider/manifest.rs` | chặn shell fields, placeholder lạ, HTTP URL, absolute path ngoài allowlist |
 | Adoption | `app/src/application/provider.rs` | preview/adopt/revoke/list; consent=true bắt buộc; revoke không xóa app |
 | Version check | `app/src/application/provider.rs` | **local-only**, đọc `releases` đã lưu; không gọi network |
-| IPC | `app/src/commands/mod.rs` | 14 command snake_case, event `provider://error` |
+| IPC | `src-tauri/src/commands/mod.rs` (Lịch sử; nay `app/src/services.rs`) | 14 command snake_case, event `provider://error` |
 | UI | `src/views/{Discover,Inventory,Settings}View.vue` | capability chips, grant toggles, Adopt wizard, version result |
 
 **Giới hạn cố ý:** chưa có adapter network/search/download thật; capability conditional của GitHub vẫn `false` nên UI hiển thị Manual/Unsupported thay vì action. Strategy ranking M3 chỉ dùng trust + builtin + current provider + grant. M4 sẽ thay bằng adapter runtime có staging/verification/rollback.

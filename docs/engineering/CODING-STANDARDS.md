@@ -12,8 +12,7 @@
 
 ## 2. Slint UI
 
-- Strict TS (`strict: true`, `noUncheckedIndexedAccess`), ESLint + Prettier.
-- Pinia store chỉ giữ UI state; không gọi Tauri trực tiếp trong component — dùng `lib/ipc.ts`.
+- Logic hiển thị (câu lỗi, nhãn, lọc) đặt trong `view_model.rs` kèm unit test.
 - Callback Slint đi qua `ui_bridge/` → `services` (hàm async nhận `&AppState`); kết quả về luồng UI bằng `Weak::upgrade_in_event_loop`.
 - Mọi chữ hiển thị bằng tiếng Việt; lỗi luôn hiện qua `ErrorBanner` với câu từ `view_model`. Mật khẩu không lưu, không log.
 
