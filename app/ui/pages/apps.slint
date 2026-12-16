@@ -1,7 +1,5 @@
 import { Theme } from "../theme.slint";
-import { GlassPanel } from "../components/glass-panel.slint";
 import { PillButton } from "../components/button.slint";
-import { TextField } from "../components/text-field.slint";
 import { Section } from "../components/section.slint";
 import { AppTile, ProductItem } from "../components/app-tile.slint";
 import { AppDetail } from "../components/app-detail.slint";
@@ -26,7 +24,11 @@ export global Portal {
     in property <bool> busy;
     // Nối hai chiều với ô mật khẩu; Rust xóa ngay khi gửi.
     in-out property <string> password;
+    // Mật khẩu mới khi kích hoạt bằng key; Rust xóa ngay khi gửi.
+    in-out property <string> new-password;
     callback login(string, string);
+    // Tài khoản, key kích hoạt, mật khẩu mới.
+    callback activate(string, string, string);
     callback install(string);
     callback uninstall(string);
     callback open(string);
@@ -42,60 +44,8 @@ export component AppsPage inherits VerticalLayout {
     spacing: 16px;
     alignment: start;
 
-    if !Portal.signed-in: HorizontalLayout {
-        alignment: start;
-
-        GlassPanel {
-            max-width: 380px;
-            preferred-width: 380px;
-
-            VerticalLayout {
-                padding: 20px;
-                spacing: 12px;
-
-                Text {
-                    text: "Đăng nhập";
-                    color: Theme.text;
-                    font-size: 18px;
-                    font-weight: 600;
-                    accessible-role: none;
-                }
-
-                account := TextField {
-                    label: "Tài khoản";
-                    enabled: !Portal.busy;
-                }
-
-                TextField {
-                    label: "Mật khẩu";
-                    input-type: password;
-                    enabled: !Portal.busy;
-                    text <=> Portal.password;
-                    accepted => { Portal.login(account.text, Portal.password); }
-                }
-
-                HorizontalLayout {
-                    alignment: start;
-
-                    PillButton {
-                        text: Portal.busy ? "Đang đăng nhập…" : "Đăng nhập";
-                        enabled: !Portal.busy && account.text != "" && Portal.password != "";
-                        clicked => { Portal.login(account.text, Portal.password); }
-                    }
-                }
-
-                Text {
-                    text: "Hub chỉ kết nối tới máy chủ cấp phép và địa chỉ có trong tài liệu đã ký.";
-                    color: Theme.text-muted;
-                    font-size: 12px;
-                    wrap: word-wrap;
-                }
-            }
-        }
-    }
-
     // Chi tiết lấy từ `products` theo id, nên tự cập nhật sau Cài / Cập nhật / Gỡ.
-    if Portal.signed-in && Portal.detail-id != "": VerticalLayout {
+    if Portal.detail-id != "": VerticalLayout {
         for item in Portal.products: VerticalLayout {
             if item.id == Portal.detail-id: AppDetail {
                 item: item;
@@ -108,7 +58,7 @@ export component AppsPage inherits VerticalLayout {
         }
     }
 
-    if Portal.signed-in && Portal.detail-id == "": Section {
+    if Portal.detail-id == "": Section {
         title: "Ứng dụng của bạn";
 
         if Portal.products.length == 0: Text {

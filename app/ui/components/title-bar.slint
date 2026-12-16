@@ -12,8 +12,6 @@ export component TitleBar inherits Rectangle {
     callback toggle-maximize();
     callback minimize();
     callback close-window();
-    // Bấm "Đăng nhập" khi chưa đăng nhập.
-    callback sign-in();
 
     height: 48px;
 
@@ -51,6 +49,7 @@ export component TitleBar inherits Rectangle {
         }
 
         SearchBox {
+            visible: Portal.signed-in;
             y: (root.height - self.height) / 2;
             width: 420px;
             text <=> root.query;
@@ -152,7 +151,7 @@ export component TitleBar inherits Rectangle {
                             }
 
                             Text {
-                                text: "Đăng xuất Hub không đăng xuất các ứng dụng đang mở.";
+                                text: "Đăng xuất Hub thì các ứng dụng mở từ Hub cũng đăng xuất.";
                                 color: Theme.text-muted;
                                 font-size: 11px;
                                 wrap: word-wrap;
@@ -160,12 +159,6 @@ export component TitleBar inherits Rectangle {
                         }
                     }
                 }
-            }
-
-            if !Portal.signed-in: PillButton {
-                y: (root.height - self.height) / 2;
-                text: "Đăng nhập";
-                clicked => { root.sign-in(); }
             }
 
             Rectangle { width: 12px; }

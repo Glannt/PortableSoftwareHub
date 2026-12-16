@@ -1,0 +1,122 @@
+import { Theme } from "../theme.slint";
+import { GlassPanel } from "../components/glass-panel.slint";
+import { PillButton } from "../components/button.slint";
+import { TextField } from "../components/text-field.slint";
+import { Portal } from "apps.slint";
+
+// Màn hình chặn khi chưa đăng nhập (CR-039): đăng nhập, hoặc kích hoạt tài khoản bằng key
+// quản trị viên cấp. Đăng nhập xong thì mọi app mở từ Hub không hỏi đăng nhập nữa.
+export component SignInPage inherits Rectangle {
+    // false: Đăng nhập; true: Kích hoạt bằng key.
+    in-out property <bool> activating;
+    property <bool> new-password-ok: Portal.new-password.character-count >= 8 && Portal.new-password == confirm.text;
+
+    GlassPanel {
+        width: 400px;
+        height: form.preferred-height;
+
+        form := VerticalLayout {
+            padding: 24px;
+            spacing: 12px;
+
+            Text {
+                text: root.activating ? "Kích hoạt tài khoản" : "Đăng nhập";
+                color: Theme.text;
+                font-size: 20px;
+                font-weight: 600;
+                accessible-role: none;
+            }
+
+            Text {
+                text: root.activating
+                    ? "Nhập key quản trị viên gửi cho bạn và đặt mật khẩu mới."
+                    : "Đăng nhập một lần ở Hub để mở mọi ứng dụng của bạn.";
+                color: Theme.text-muted;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+
+            account := TextField {
+                label: "Tài khoản";
+                enabled: !Portal.busy;
+            }
+
+            if !root.activating: TextField {
+                label: "Mật khẩu";
+                input-type: password;
+                enabled: !Portal.busy;
+                text <=> Portal.password;
+                accepted => { Portal.login(account.text, Portal.password); }
+            }
+
+            key := TextField {
+                visible: root.activating;
+                height: root.activating ? self.preferred-height : 0;
+                label: "Key kích hoạt";
+                enabled: !Portal.busy;
+            }
+
+            if root.activating: TextField {
+                label: "Mật khẩu mới";
+                input-type: password;
+                enabled: !Portal.busy;
+                text <=> Portal.new-password;
+            }
+
+            confirm := TextField {
+                visible: root.activating;
+                height: root.activating ? self.preferred-height : 0;
+                label: "Nhập lại mật khẩu mới";
+                input-type: password;
+                enabled: !Portal.busy;
+            }
+
+            if root.activating && Portal.new-password != "" && !root.new-password-ok: Text {
+                text: "Mật khẩu cần ít nhất 8 ký tự và hai ô phải giống nhau.";
+                color: Theme.text-muted;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+
+            HorizontalLayout {
+                alignment: space-between;
+
+                if !root.activating: PillButton {
+                    text: Portal.busy ? "Đang đăng nhập…" : "Đăng nhập";
+                    enabled: !Portal.busy && account.text != "" && Portal.password != "";
+                    clicked => { Portal.login(account.text, Portal.password); }
+                }
+
+                if root.activating: PillButton {
+                    text: Portal.busy ? "Đang kích hoạt…" : "Kích hoạt";
+                    enabled: !Portal.busy && account.text != "" && key.text != "" && root.new-password-ok;
+                    clicked => {
+                        Portal.activate(account.text, key.text, Portal.new-password);
+                        key.text = "";
+                        confirm.text = "";
+                    }
+                }
+
+                PillButton {
+                    text: root.activating ? "Quay lại đăng nhập" : "Kích hoạt bằng key";
+                    primary: false;
+                    enabled: !Portal.busy;
+                    clicked => {
+                        root.activating = !root.activating;
+                        Portal.password = "";
+                        Portal.new-password = "";
+                        key.text = "";
+                        confirm.text = "";
+                    }
+                }
+            }
+
+            Text {
+                text: "Hub chỉ kết nối tới máy chủ cấp phép và địa chỉ có trong tài liệu đã ký.";
+                color: Theme.text-muted;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+        }
+    }
+}

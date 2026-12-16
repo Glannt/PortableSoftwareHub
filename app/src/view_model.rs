@@ -44,6 +44,11 @@ pub fn error_message(code: &str) -> String {
         "PORTAL_SIGNED_OUT" => "Bạn chưa đăng nhập.".into(),
         "PORTAL_INSTALL_FAILED" => "Cài đặt không hoàn tất. Hãy thử lại.".into(),
         "PORTAL_UNINSTALL_FAILED" => "Gỡ cài đặt không hoàn tất. Hãy thử lại.".into(),
+        "PORTAL_ACTIVATION_FAILED" => {
+            "Key kích hoạt không đúng, đã dùng hoặc đã hết hạn. Hãy hỏi quản trị viên key mới."
+                .into()
+        }
+        "PORTAL_BAD_REQUEST" => "Thông tin chưa hợp lệ. Mật khẩu cần ít nhất 8 ký tự.".into(),
         _ => format!("Đã có lỗi ({code}). Hãy thử lại."),
     }
 }

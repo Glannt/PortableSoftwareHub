@@ -492,3 +492,105 @@ impl AppHost for NoApps {
         unreachable!()
     }
 }
+
+#[tokio::test]
+async fn activate_signs_in_and_maps_bad_key_to_activation_failed() {
+    let (pool, _d) = pool().await;
+    for (status, expected) in [
+        (401, "PORTAL_ACTIVATION_FAILED"),
+        (400, "PORTAL_BAD_REQUEST"),
+        (429, "PORTAL_LOGIN_LOCKED"),
+    ] {
+        let http = Fake::default().post(Ok((status, json!({ "code": "X" }))));
+        let err = activate(&pool, &http, &root(), "ann", "KEY", "new-pass-1", now())
+            .await
+            .unwrap_err();
+        assert_eq!(code(err), expected);
+    }
+    let tk = ticket(&["acc-soft:ledger.read"]);
+    let http = Fake::default().post(Ok((200, json!({ "ticket": tk }))));
+    activate(
+        &pool,
+        &http,
+        &root(),
+        "ann",
+        "KEY-SECRET",
+        "new-pass-1",
+        now(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(session_ticket(&pool).await.as_deref(), Some(tk.as_str()));
+    let meta: Vec<String> = sqlx::query_scalar(
+        "SELECT metadata_json FROM audit_events WHERE event_type = 'portal.activate'",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(meta.len(), 4);
+    assert!(meta
+        .iter()
+        .all(|m| !m.contains("KEY-SECRET") && !m.contains("new-pass-1")));
+}
+
+#[tokio::test]
+async fn expired_ticket_is_not_signed_in() {
+    let (pool, _d) = pool().await;
+    signed_in_as_ann(&pool).await;
+    let v = view(&pool, &root(), now(), &NoApps, &LatestCache::default())
+        .await
+        .unwrap();
+    assert!(v.signed_in);
+    let later = now() + TICKET_TTL + chrono::TimeDelta::seconds(1);
+    let v = view(&pool, &root(), later, &NoApps, &LatestCache::default())
+        .await
+        .unwrap();
+    assert!(!v.signed_in);
+    assert_eq!(v.account_id.as_deref(), Some("ann"));
+}
+
+#[tokio::test]
+async fn logout_revokes_tickets_of_apps_that_ran_and_login_clears_the_mark() {
+    let (pool, _d) = pool().await;
+    let dir = tempfile::tempdir().unwrap();
+    signed_in_as_ann(&pool).await;
+    fetch_catalog(
+        &pool,
+        &Fake::default().get(Ok(catalog_json(
+            &key(1),
+            vec![
+                product("acc-soft", "com.x.y"),
+                product("never-ran", "com.never.ran"),
+            ],
+        ))),
+        &root(),
+    )
+    .await
+    .unwrap();
+    let tk = session_ticket(&pool).await.unwrap();
+    let cat = catalog(vec![product("acc-soft", "com.x.y")]);
+    deliver_tickets(&tk, &perms(&tk), &cat, dir.path(), |_| true).await;
+    let inbox = dir.path().join("com.x.y").join("licenses").join("inbox");
+    assert!(inbox.join(TICKET_FILE).exists());
+
+    assert_eq!(
+        revoke_delivered(&pool, &root(), dir.path()).await.unwrap(),
+        1
+    );
+    assert!(!inbox.join(TICKET_FILE).exists());
+    assert_eq!(
+        std::fs::read_to_string(inbox.join(SIGNOUT_FILE)).unwrap(),
+        "ann"
+    );
+    assert!(!dir.path().join("com.never.ran").exists());
+
+    deliver_tickets(&tk, &perms(&tk), &cat, dir.path(), |_| true).await;
+    assert!(inbox.join(TICKET_FILE).exists());
+    assert!(!inbox.join(SIGNOUT_FILE).exists());
+
+    logout(&pool).await.unwrap();
+    assert_eq!(
+        revoke_delivered(&pool, &root(), dir.path()).await.unwrap(),
+        0
+    );
+}
