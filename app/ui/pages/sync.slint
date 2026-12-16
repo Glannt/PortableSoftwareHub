@@ -1,0 +1,43 @@
+import { Spinner } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { GlassPanel } from "../components/glass-panel.slint";
+
+// Màn hình lúc khởi động: đọc phiên đã lưu và đồng bộ vé + danh sách ứng dụng, xong mới vào
+// app hoặc màn hình đăng nhập. Tránh hiện form đăng nhập rồi mới nhảy sang app.
+export component SyncPage inherits Rectangle {
+    GlassPanel {
+        width: 320px;
+        height: body.preferred-height;
+
+        body := VerticalLayout {
+            padding: 32px;
+            spacing: 14px;
+            alignment: center;
+
+            HorizontalLayout {
+                alignment: center;
+                Spinner {
+                    indeterminate: true;
+                    width: 36px;
+                    height: 36px;
+                }
+            }
+
+            Text {
+                text: "Đang đồng bộ";
+                color: Theme.text;
+                font-size: 18px;
+                font-weight: 600;
+                horizontal-alignment: center;
+            }
+
+            Text {
+                text: "Đang tải phiên đăng nhập và danh sách ứng dụng của bạn.";
+                color: Theme.text-muted;
+                font-size: 13px;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+            }
+        }
+    }
+}

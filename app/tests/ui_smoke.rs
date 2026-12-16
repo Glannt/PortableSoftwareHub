@@ -503,6 +503,22 @@ fn signed_out_shows_only_the_sign_in_screen() {
 }
 
 #[test]
+fn startup_sync_screen_hides_sign_in_and_pages() {
+    let app = signed_out_app();
+    let portal = app.global::<Portal>();
+    portal.set_loading(true);
+    assert!(has_label(&app, "Đang đồng bộ"));
+    assert!(!has_label(&app, "Mật khẩu"));
+    assert!(!has_label(&app, "Trang chủ"));
+
+    // Đồng bộ xong, đã đăng nhập: vào thẳng app, không qua form đăng nhập.
+    portal.set_signed_in(true);
+    portal.set_loading(false);
+    assert!(!has_label(&app, "Đang đồng bộ"));
+    assert!(has_label(&app, "Trang chủ"));
+}
+
+#[test]
 fn activation_sends_new_password_and_clears_it() {
     let app = signed_out_app();
     let (_rt, mock) = wired(&app);

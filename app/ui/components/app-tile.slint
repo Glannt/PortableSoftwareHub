@@ -118,6 +118,7 @@ export component AppTile inherits Rectangle {
             }
 
             if root.item.primary == "install": PillButton {
+                compact: true;
                 icon: @image-url("../icons/download.svg");
                 text: "Cài";
                 enabled: !root.busy;
@@ -125,6 +126,7 @@ export component AppTile inherits Rectangle {
             }
 
             if root.item.primary == "open" || root.item.secondary-open: PillButton {
+                compact: true;
                 icon: @image-url("../icons/external-link.svg");
                 text: "Mở";
                 // Nút chính khi không có bản cập nhật; cạnh nút Cập nhật thì là nút phụ.
@@ -185,12 +187,14 @@ export component AppTile inherits Rectangle {
                 spacing: 8px;
 
                 PillButton {
+                    compact: true;
                     text: "Hủy";
                     primary: false;
                     clicked => { root.confirming = false; }
                 }
 
                 PillButton {
+                    compact: true;
                     text: "Gỡ";
                     enabled: !root.busy;
                     clicked => {

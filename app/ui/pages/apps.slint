@@ -9,6 +9,8 @@ export { ProductItem }
 // Trạng thái portal; Rust (ui_bridge/apps.rs) đặt các property và xử lý callback.
 export global Portal {
     in property <bool> signed-in;
+    // Lúc khởi động, khi đang đọc phiên và đồng bộ lần đầu: hiện trang Sync thay vì đăng nhập.
+    in property <bool> loading;
     // Quyền quản trị trong vé (CR-039).
     in property <bool> is-owner;
     in property <bool> can-manage-accounts;
