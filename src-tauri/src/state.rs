@@ -22,6 +22,8 @@ pub struct AppState {
     /// Flag huỷ của installer đang chạy, keyed by update job id.
     /// `update_cancel` bật flag này để `execute_update` kill process trong `applying`.
     pub update_flags: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
+    /// Bản mới nhất theo manifest đã kiểm của từng sản phẩm portal (chỉ trong bộ nhớ).
+    pub portal_latest: crate::application::portal::LatestCache,
 }
 
 impl AppState {
@@ -39,6 +41,7 @@ impl AppState {
             scan_flags: Arc::new(Mutex::new(HashMap::new())),
             cli_flags: Arc::new(Mutex::new(HashMap::new())),
             update_flags: Arc::new(Mutex::new(HashMap::new())),
+            portal_latest: Default::default(),
         }
     }
 }

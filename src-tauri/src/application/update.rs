@@ -17,8 +17,8 @@ use crate::{
     infrastructure::{
         provider::process::ProcessResult,
         security::{
-            hash_matches, parse_authenticode_output, sha256_hex, signature_probe_request,
-            silent_argv,
+            hash_matches, parse_authenticode_output, sha256_hex, signature_allowed,
+            signature_probe_request, silent_argv,
         },
     },
 };
@@ -431,7 +431,7 @@ async fn download_and_verify(
     let output: ProcessResult =
         provider::run_cli(pool, &probe_config, probe, false, &cancel).await?;
     let signature = parse_authenticode_output(&output.stdout);
-    if signature != "verified" {
+    if !signature_allowed(signature, false) {
         return Err(AppError::Validation(format!(
             "Chữ ký số không hợp lệ ({signature}); từ chối cài đặt."
         )));

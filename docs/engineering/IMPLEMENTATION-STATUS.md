@@ -6,7 +6,7 @@
 
 | Thành phần | Vị trí | Ghi chú |
 |---|---|---|
-| Desktop shell | `src/App.vue`, `src/components/`, `src/views/` | 6 route: Dashboard, Inventory, Scan, Updates, Discover, Settings |
+| Desktop shell | `src/App.vue`, `src/components/`, `src/views/` | 7 route: Dashboard, Inventory, Scan, Updates, Ứng dụng (portal), Discover, Settings |
 | Design system | `src/style.css`, `src/components/ui/`, `tailwind.config.js` | Dark theme, focus ring, shadcn-vue conventions |
 | State/IPC client | `src/stores/app.ts`, `src/lib/ipc.ts`, `src/lib/types.ts` | Error envelope `ok/data` / `ok/error`, Tauri scan/provider events |
 | Config | `src-tauri/src/config.rs` | `config.toml`; privacy tracking **mặc định tắt**; `ProviderConfig` (allowlist gồm `choco.exe`, file URL flag, timeout, `webUrls` do user nhập); `ScanConfig.targets` lưu danh sách thư mục quét; `load_or_init` tự bổ sung entry allowlist mới cho config.toml cũ |
@@ -32,6 +32,7 @@ Bảng đầy đủ xem [`API-CONTRACTS.md`](API-CONTRACTS.md) §2.1. Tóm tắt
 - **UX patch (4):** `scanner_get_targets`, `scanner_set_targets`, `scanner_suggest_mapping`, `catalog_storage_profile`.
 - **Web lookup (2):** `provider_set_web_urls`, `version_check_web`.
 - **M4 inventory + pipeline (5):** `scanner_get_scan_config`, `update_preview`, `update_prepare`, `update_execute`, `update_cancel`.
+- **Portal CR-020 (6):** `portal_status`, `portal_login`, `portal_logout`, `portal_refresh`, `portal_install`, `portal_open` (ADR-0010).
 
 Events đã emit: `scan://progress`, `scan://completed`, `scan://cancelled`, `scan://failed`, `provider://error`.
 
@@ -94,6 +95,17 @@ Events đã emit: `scan://progress`, `scan://completed`, `scan://cancelled`, `sc
 - Chưa có portable build riêng (M7); hiện chỉ có installer MSI + NSIS.
 - Dev dependencies có advisory từ chain `vitest`/`vite`; prod deps sạch. Review trước M7.
 - Performance baseline là giả thuyết, chưa đo thực tế (M7).
+
+## 6b. Portal first-party (CR-020: PSH-100, PSH-101) — `IN_REVIEW`
+
+> Cập nhật 2026-12-15, nhánh `feature/portal-first-party` (PR #1). ADR-0010 Accepted.
+
+- Migration `0010_portal.sql`: `portal_session`, `portal_catalog` (một dòng mỗi bảng). Module `application/portal/` (đăng nhập, phiên, danh mục, giao vé; `install.rs`: manifest, cài/cập nhật, mở), `infrastructure/portal_http.rs`.
+- Đăng nhập Worker URL cố định; làm mới nền lúc khởi động và mỗi 6 giờ; vé giao vào `%APPDATA%\<appDataId>\licenses\inbox\psh-portal.key`.
+- Cài/cập nhật từ manifest ký: SHA-256 khớp trước khi ghi đĩa, Authenticode `NOTSIGNED` được cho tài sản cổng (pipeline M4 bên thứ ba vẫn bắt `VALID`), `/S`, kiểm `DisplayVersion` ở `HKCU\…\Uninstall\<displayName>`. Mở app không cần phiên.
+- Màn "Ứng dụng" (`src/views/AppsView.vue`, store `src/stores/portal.ts`).
+- `license-format` lấy từ repo private `Glannt/portal-kit`: CI cần secret `PORTAL_KIT_TOKEN` (hoặc repo public).
+- Chưa làm: ghim app, PSH-104 (quản lý tài khoản), PSH-105 (hướng dẫn vận hành), chống quay lui bản phát hành. Chưa thử tay với Worker và bộ cài thật; đường `reqwest` thật và `WindowsHost` (chạy bộ cài, Authenticode) không có unit test.
 
 ## 7. Gate sang M4
 
