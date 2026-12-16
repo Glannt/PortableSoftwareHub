@@ -42,6 +42,23 @@ fn nav_has_four_pages_with_labels() {
 }
 
 #[test]
+fn theme_switch_fades_background() {
+    let app = app();
+    let theme = app.global::<Theme>();
+    theme.set_mode(1);
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(1000));
+    let light = slint::Color::from_rgb_u8(0xFF, 0xF6, 0xEC);
+    let dark = slint::Color::from_rgb_u8(0x1C, 0x1D, 0x21);
+    assert_eq!(theme.get_bg(), light);
+    theme.set_mode(2);
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(150));
+    let mid = theme.get_bg();
+    assert!(mid != light && mid != dark, "giữa chừng phải là màu trung gian: {mid:?}");
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(500));
+    assert_eq!(theme.get_bg(), dark);
+}
+
+#[test]
 fn opaque_glass_without_blur() {
     let app = app();
     let theme = app.global::<Theme>();

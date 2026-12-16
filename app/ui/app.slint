@@ -46,7 +46,7 @@ component Blob inherits Rectangle {
 // đó mỗi lần đổi kích thước, mất vài giây ở màn 1080p và làm cửa sổ "Not Responding".
 component Backdrop inherits Rectangle {
     // Độ đậm của đốm: tối nhạt hơn để chữ sáng vẫn đọc được.
-    property <float> strength: Theme.dark ? 0.25 : 0.85;
+    property <float> strength: 0.85 - 0.6 * Theme.t;
     property <length> unit: Math.max(self.width, self.height);
     background: Theme.bg.transparentize(10%);
 
@@ -69,6 +69,13 @@ export component AppWindow inherits Window {
     callback toggle-maximize();
     callback minimize();
     callback close-window();
+
+    // Đổi theme thì màu chuyển dần thay vì đổi nền đột ngột: animate tiến độ rồi đẩy vào Theme.t.
+    property <float> theme-t: Theme.dark ? 1 : 0;
+    animate theme-t { duration: 300ms; easing: ease-in-out; }
+    changed theme-t => {
+        Theme.t = self.theme-t;
+    }
 
     // Rời trang Ứng dụng thì đóng chi tiết app (Trang chủ mở thẳng chi tiết khi sang trang 1).
     changed page => {
