@@ -7,23 +7,19 @@ export global Theme {
     // false khi renderer không vẽ được backdrop-blur (renderer software).
     in property <bool> blur-supported: true;
     out property <bool> dark: mode == 2 || (mode == 0 && Palette.color-scheme == ColorScheme.dark);
-    // Tiến độ chuyển theme: 0 sáng, 1 tối. Global không có `animate`, nên AppWindow animate
-    // giá trị này rồi gán lại; các màu bên dưới nội suy theo nó.
-    in-out property <float> t: dark ? 1 : 0;
 
-    out property <color> bg: #1C1D21.mix(#FFF6EC, t);
-    out property <color> glass-fill-translucent: #2A2C328C.mix(#FFFFFF8C, t);
-    out property <color> glass-fill-opaque: #26272C.mix(#FFFDF8, t);
+    out property <color> bg: dark ? #1C1D21 : #FFF6EC;
+    out property <color> glass-fill-translucent: dark ? #2A2C328C : #FFFFFF8C;
+    out property <color> glass-fill-opaque: dark ? #26272C : #FFFDF8;
     out property <brush> glass-fill: blur-supported ? glass-fill-translucent : glass-fill-opaque;
     out property <length> glass-blur: blur-supported ? 24px : 0px;
-    out property <color> glass-border: #FFFFFF1F.mix(#FFFFFFB3, t);
-    out property <color> text: #ECEAE6.mix(#3A2E2A, t);
-    out property <color> text-muted: #A3A09A.mix(#7A6A62, t);
-    out property <color> accent: #F29BBB.mix(#E9799F, t);
-    out property <color> accent-text: #1C1D21.mix(#FFFFFF, t);
-    out property <color> danger: #F59E7B.mix(#C2410C, t);
-    // Tối: các ô nhạt đi 20% (alpha CC).
-    out property <[color]> tile-hues: [
-        #F8C8DC.transparentize(t * 0.2), #BDE7D6.transparentize(t * 0.2), #D9CCF5.transparentize(t * 0.2),
-        #FFE1A8.transparentize(t * 0.2), #BFD8F7.transparentize(t * 0.2), #F6D1C1.transparentize(t * 0.2)];
+    out property <color> glass-border: dark ? #FFFFFF1F : #FFFFFFB3;
+    out property <color> text: dark ? #ECEAE6 : #3A2E2A;
+    out property <color> text-muted: dark ? #A3A09A : #7A6A62;
+    out property <color> accent: dark ? #F29BBB : #E9799F;
+    out property <color> accent-text: dark ? #1C1D21 : #FFFFFF;
+    out property <color> danger: dark ? #F59E7B : #C2410C;
+    out property <[color]> tile-hues: dark
+        ? [#F8C8DCCC, #BDE7D6CC, #D9CCF5CC, #FFE1A8CC, #BFD8F7CC, #F6D1C1CC]
+        : [#F8C8DC, #BDE7D6, #D9CCF5, #FFE1A8, #BFD8F7, #F6D1C1];
 }

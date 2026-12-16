@@ -46,7 +46,7 @@ component Blob inherits Rectangle {
 // đó mỗi lần đổi kích thước, mất vài giây ở màn 1080p và làm cửa sổ "Not Responding".
 component Backdrop inherits Rectangle {
     // Độ đậm của đốm: tối nhạt hơn để chữ sáng vẫn đọc được.
-    property <float> strength: 0.85 - 0.6 * Theme.t;
+    property <float> strength: Theme.dark ? 0.25 : 0.85;
     property <length> unit: Math.max(self.width, self.height);
     background: Theme.bg.transparentize(10%);
 
