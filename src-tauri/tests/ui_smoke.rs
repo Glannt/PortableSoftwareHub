@@ -2,8 +2,11 @@ use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use portable_software_hub_lib::{
     application::portal::PortalView,
     error::AppErrorDto,
-    ui_bridge::apps::{wire_with, OpFuture, PortalOps},
-    AppWindow, Portal, ProductItem, Theme,
+    ui_bridge::{
+        apps::{wire_with, OpFuture, PortalOps},
+        settings::wire_manifest,
+    },
+    AppWindow, Portal, ProductItem, SettingsData, Theme,
 };
 use slint::{Brush, ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::sync::{
@@ -198,4 +201,32 @@ fn typing_on_home_switches_to_apps() {
     // `changed` chạy khi Slint cập nhật timer/hoạt ảnh.
     slint::platform::update_timers_and_animations();
     assert_eq!(app.get_page(), 1);
+}
+
+#[test]
+fn about_page_shows_about_slint() {
+    let app = app();
+    app.set_page(2);
+    assert_eq!(
+        ElementHandle::find_by_element_type_name(&app, "AboutSlint").count(),
+        0
+    );
+    app.set_page(3);
+    assert_eq!(
+        ElementHandle::find_by_element_type_name(&app, "AboutSlint").count(),
+        1
+    );
+    assert!(has_label(&app, "#MadeWithSlint"));
+}
+
+#[test]
+fn invalid_manifest_reports_code() {
+    let app = app();
+    wire_manifest(&app, |_| {
+        panic!("invalid JSON must not reach the validator")
+    });
+    let data = app.global::<SettingsData>();
+    data.invoke_validate_manifest("{".into());
+    assert_eq!(data.get_manifest_state(), "invalid");
+    assert!(data.get_message().contains("E-PROV-003"));
 }

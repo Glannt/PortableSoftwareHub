@@ -3,6 +3,7 @@
 
 pub mod apps;
 pub mod home;
+pub mod settings;
 pub mod shell;
 
 use crate::{state::AppState, AppWindow};
@@ -15,6 +16,8 @@ pub fn wire(window: &AppWindow, rt: &tokio::runtime::Handle, state: &AppState) {
     shell::wire(window, theme, window_state_path);
     apps::wire(window, rt, state);
     home::wire(window, rt, state);
+    settings::wire(window, rt, state);
+    window.set_app_version(env!("CARGO_PKG_VERSION").into());
 }
 
 /// Chạy `fut` trên `rt`, rồi gọi `done` trên luồng giao diện nếu cửa sổ còn sống.

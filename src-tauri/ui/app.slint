@@ -5,8 +5,10 @@ import { TitleBar } from "components/title-bar.slint";
 import { NavRail } from "components/nav-rail.slint";
 import { AppsPage, Portal, ProductItem } from "pages/apps.slint";
 import { HomePage, HomeData } from "pages/home.slint";
+import { SettingsPage, SettingsData, GrantRow } from "pages/settings.slint";
+import { AboutPage } from "pages/about.slint";
 
-export { Theme, Portal, ProductItem, HomeData }
+export { Theme, Portal, ProductItem, HomeData, SettingsData, GrantRow }
 
 // Vùng mép để đổi kích thước. `direction` theo thứ tự winit ResizeDirection:
 // 0 East, 1 North, 2 NorthEast, 3 NorthWest, 4 South, 5 SouthEast, 6 SouthWest, 7 West.
@@ -25,6 +27,8 @@ export component AppWindow inherits Window {
     // 0 Trang chủ, 1 Ứng dụng, 2 Cài đặt, 3 Giới thiệu.
     in-out property <int> page: 0;
     in-out property <string> query;
+    // Phiên bản app (CARGO_PKG_VERSION), Rust đặt lúc khởi động.
+    in property <string> app-version;
     callback drag-window();
     callback resize-window(int);
     callback toggle-maximize();
@@ -92,6 +96,8 @@ export component AppWindow inherits Window {
 
                         if root.page == 0: HomePage { page <=> root.page; }
                         if root.page == 1: AppsPage { }
+                        if root.page == 2: SettingsPage { }
+                        if root.page == 3: AboutPage { version: root.app-version; }
                     }
                 }
             }

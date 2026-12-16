@@ -1,0 +1,46 @@
+import { AboutSlint } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { GlassPanel } from "../components/glass-panel.slint";
+
+// Màn Giới thiệu. `AboutSlint` là điều kiện của giấy phép Slint Royalty-free 2.0: không gỡ.
+export component AboutPage inherits VerticalLayout {
+    in property <string> version;
+    spacing: 16px;
+    alignment: start;
+
+    GlassPanel {
+        VerticalLayout {
+            padding: 20px;
+            spacing: 8px;
+
+            Text {
+                text: "Portable Software Hub";
+                color: Theme.text;
+                font-size: 18px;
+                font-weight: 600;
+                accessible-role: none;
+            }
+
+            Text {
+                text: "Phiên bản \{root.version}";
+                color: Theme.text-muted;
+                font-size: 13px;
+            }
+
+            Text {
+                text: "Icon: Lucide (ISC)";
+                color: Theme.text-muted;
+                font-size: 13px;
+            }
+        }
+    }
+
+    GlassPanel {
+        HorizontalLayout {
+            alignment: start;
+            padding: 12px;
+
+            AboutSlint { }
+        }
+    }
+}

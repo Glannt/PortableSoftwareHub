@@ -215,6 +215,12 @@ pub fn save(path: &Path, config: &AppConfig) -> AppResult<()> {
     Ok(())
 }
 
+/// Đổi theme trong `config` (bản đang dùng trong bộ nhớ) rồi ghi cả config xuống `path`.
+pub fn save_theme(path: &Path, config: &mut AppConfig, mode: ThemeMode) -> AppResult<()> {
+    config.ui.theme = mode;
+    save(path, config)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -243,6 +249,24 @@ mod tests {
         assert_eq!(decoded.ui.theme, ThemeMode::System);
         let dark: UiConfig = toml::from_str("theme = \"dark\"").unwrap();
         assert_eq!(dark.theme, ThemeMode::Dark);
+    }
+
+    #[test]
+    fn theme_round_trips_and_old_config_loads() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let legacy = toml::to_string_pretty(&AppConfig::default())
+            .unwrap()
+            .replace("[ui]", "")
+            .replace("theme = \"system\"", "");
+        fs::write(&path, legacy).unwrap();
+
+        let mut config = load_or_init(&path).unwrap();
+        assert_eq!(config.ui.theme, ThemeMode::System);
+
+        save_theme(&path, &mut config, ThemeMode::Dark).unwrap();
+        assert_eq!(config.ui.theme, ThemeMode::Dark);
+        assert_eq!(load_or_init(&path).unwrap().ui.theme, ThemeMode::Dark);
     }
 
     #[test]
