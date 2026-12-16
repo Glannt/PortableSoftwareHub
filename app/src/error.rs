@@ -96,6 +96,8 @@ pub enum PortalError {
     BadRequest,
     #[error("Tài khoản không có quyền làm việc này.")]
     Forbidden,
+    #[error("Máy chủ cấp phép chưa có chức năng này.")]
+    ServerOutdated,
 }
 
 impl PortalError {
@@ -112,6 +114,7 @@ impl PortalError {
             Self::ActivationFailed => "PORTAL_ACTIVATION_FAILED",
             Self::BadRequest => "PORTAL_BAD_REQUEST",
             Self::Forbidden => "PORTAL_FORBIDDEN",
+            Self::ServerOutdated => "PORTAL_SERVER_OUTDATED",
         }
     }
 }

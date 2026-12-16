@@ -52,6 +52,9 @@ pub fn error_message(code: &str) -> String {
             "Thông tin chưa hợp lệ hoặc đã tồn tại. Kiểm tra lại các ô (mật khẩu cần ít nhất 8 ký tự).".into()
         }
         "PORTAL_FORBIDDEN" => "Tài khoản của bạn không có quyền làm việc này.".into(),
+        "PORTAL_SERVER_OUTDATED" => {
+            "Máy chủ cấp phép chưa được cập nhật nên chưa quản trị được ở Hub. Hãy cập nhật Worker (portal-kit) rồi thử lại.".into()
+        }
         _ => format!("Đã có lỗi ({code}). Hãy thử lại."),
     }
 }
