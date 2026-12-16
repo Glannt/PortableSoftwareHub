@@ -2,6 +2,7 @@
 //! kết quả quay về luồng giao diện qua `upgrade_in_event_loop`.
 
 pub mod apps;
+pub mod home;
 pub mod shell;
 
 use crate::{state::AppState, AppWindow};
@@ -13,6 +14,7 @@ pub fn wire(window: &AppWindow, rt: &tokio::runtime::Handle, state: &AppState) {
     let window_state_path = state.config_path.with_file_name("window.toml");
     shell::wire(window, theme, window_state_path);
     apps::wire(window, rt, state);
+    home::wire(window, rt, state);
 }
 
 /// Chạy `fut` trên `rt`, rồi gọi `done` trên luồng giao diện nếu cửa sổ còn sống.

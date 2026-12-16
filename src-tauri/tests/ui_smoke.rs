@@ -164,3 +164,38 @@ fn run_until(app: &AppWindow, done: fn(&AppWindow) -> bool) {
     poll(app.as_weak(), done);
     slint::run_event_loop().unwrap();
 }
+
+fn has_label(app: &AppWindow, label: &str) -> bool {
+    ElementHandle::find_by_accessible_label(app, label)
+        .next()
+        .is_some()
+}
+
+#[test]
+fn home_hides_empty_sections() {
+    let app = app();
+    app.set_page(0);
+    assert!(!has_label(&app, "Có bản cập nhật"));
+    assert!(!has_label(&app, "Đã cài"));
+
+    let portal = app.global::<Portal>();
+    portal.set_update_count(1);
+    portal.set_products(ModelRc::new(VecModel::from(vec![ProductItem {
+        id: "so-cai".into(),
+        name: "Sổ Cái".into(),
+        primary: "update".into(),
+        ..Default::default()
+    }])));
+    assert!(has_label(&app, "Có bản cập nhật"));
+    assert!(!has_label(&app, "Đã cài"));
+}
+
+#[test]
+fn typing_on_home_switches_to_apps() {
+    let app = app();
+    app.set_page(0);
+    app.set_query("so cai".into());
+    // `changed` chạy khi Slint cập nhật timer/hoạt ảnh.
+    slint::platform::update_timers_and_animations();
+    assert_eq!(app.get_page(), 1);
+}

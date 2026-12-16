@@ -16,6 +16,9 @@ export global Portal {
     in property <string> expires;
     // Đã lọc theo ô tìm kiếm.
     in property <[ProductItem]> products;
+    // Số thẻ "update" / "open" trong `products`, để Trang chủ ẩn section rỗng.
+    in property <int> update-count;
+    in property <int> open-count;
     in property <string> error;
     in property <bool> busy;
     // Nối hai chiều với ô mật khẩu; Rust xóa ngay khi gửi.

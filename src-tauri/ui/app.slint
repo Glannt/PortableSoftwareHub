@@ -4,8 +4,9 @@ import { GlassPanel } from "components/glass-panel.slint";
 import { TitleBar } from "components/title-bar.slint";
 import { NavRail } from "components/nav-rail.slint";
 import { AppsPage, Portal, ProductItem } from "pages/apps.slint";
+import { HomePage, HomeData } from "pages/home.slint";
 
-export { Theme, Portal, ProductItem }
+export { Theme, Portal, ProductItem, HomeData }
 
 // Vùng mép để đổi kích thước. `direction` theo thứ tự winit ResizeDirection:
 // 0 East, 1 North, 2 NorthEast, 3 NorthWest, 4 South, 5 SouthEast, 6 SouthWest, 7 West.
@@ -30,7 +31,13 @@ export component AppWindow inherits Window {
     callback minimize();
     callback close-window();
 
-    changed query => { Portal.search(self.query); }
+    changed query => {
+        // Gõ chữ ở Trang chủ thì sang Ứng dụng để thấy kết quả lọc.
+        if (self.query != "" && self.page == 0) {
+            self.page = 1;
+        }
+        Portal.search(self.query);
+    }
 
     title: "Portable Software Hub";
     icon: @image-url("icons/app.svg");
@@ -83,6 +90,7 @@ export component AppWindow inherits Window {
                             accessible-role: none;
                         }
 
+                        if root.page == 0: HomePage { page <=> root.page; }
                         if root.page == 1: AppsPage { }
                     }
                 }

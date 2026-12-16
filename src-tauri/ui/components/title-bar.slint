@@ -2,6 +2,7 @@ import { Theme } from "../theme.slint";
 import { IconButton, PillButton } from "button.slint";
 import { SearchBox } from "search-box.slint";
 import { Portal } from "../pages/apps.slint";
+import { HomeData } from "../pages/home.slint";
 
 // Thanh tiêu đề tự vẽ: kéo để di chuyển, nhấp đúp để phóng to / thu về.
 export component TitleBar inherits Rectangle {
@@ -58,6 +59,14 @@ export component TitleBar inherits Rectangle {
         HorizontalLayout {
             alignment: end;
             width: 240px;
+
+            IconButton {
+                icon: @image-url("../icons/refresh-cw.svg");
+                label: "Làm mới tình trạng";
+                height: 48px;
+                border-radius: 0;
+                clicked => { HomeData.refresh(); }
+            }
 
             if Portal.signed-in: Rectangle {
                 y: (root.height - self.height) / 2;

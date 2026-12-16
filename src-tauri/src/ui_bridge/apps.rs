@@ -224,8 +224,11 @@ fn show_products(w: &AppWindow, all: &[ProductView], query: &str) {
         .iter()
         .map(product_item)
         .collect();
-    w.global::<Portal>()
-        .set_products(ModelRc::new(VecModel::from(items)));
+    let count = |kind: &str| items.iter().filter(|i| i.primary == kind).count() as i32;
+    let portal = w.global::<Portal>();
+    portal.set_update_count(count("update"));
+    portal.set_open_count(count("open"));
+    portal.set_products(ModelRc::new(VecModel::from(items)));
 }
 
 fn product_item(p: &ProductView) -> ProductItem {
