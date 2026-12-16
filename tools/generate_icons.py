@@ -1,4 +1,4 @@
-"""Generate minimal placeholder icons for the M1 Tauri scaffold (stdlib only)."""
+"""Generate minimal placeholder icons for the app (stdlib only)."""
 
 from __future__ import annotations
 
@@ -6,8 +6,8 @@ import struct
 import zlib
 from pathlib import Path
 
-OUT = Path(__file__).resolve().parents[1] / "src-tauri" / "icons"
-COLOR = (56, 189, 248, 255)  # primary accent from style.css
+OUT = Path(__file__).resolve().parents[1] / "app" / "icons"
+COLOR = (56, 189, 248, 255)  # primary accent
 
 
 def chunk(tag: bytes, data: bytes) -> bytes:

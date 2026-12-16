@@ -1,6 +1,6 @@
 # Implementation Status — M1 Foundation, M2 Inventory & Scanner, M3 Provider Framework
 
-> Cập nhật: 2026-11-30. Trạng thái: **M1 + M2 + M3 hoàn thành + UX patch**, đang mở gate M4 theo yêu cầu user: **inventory tự động (registry/AppX) + pipeline preview → consent → tải/verify → silent install**. GUI M3 vẫn chờ user ký biên bản.
+> Cập nhật: 2026-12-16 (xem mục 6c: giao diện đã chuyển sang Slint). Gốc: 2026-11-30. Trạng thái: **M1 + M2 + M3 hoàn thành + UX patch**, đang mở gate M4 theo yêu cầu user: **inventory tự động (registry/AppX) + pipeline preview → consent → tải/verify → silent install**. GUI M3 vẫn chờ user ký biên bản.
 
 > **Gỡ bỏ 2026-12-16 (owner):** bỏ Inventory, Scanner, Update Center và Discover, gồm cả UI lẫn logic: các view, lệnh `inventory_*`, `scanner_*`, `catalog_*`, `update_*`, `adoption_*`, `version_check*`, `provider_check_capability`, `provider_strategies`, `provider_set_web_urls`, `provider_run_cli`, `provider_cancel_cli`, cùng các module `application/{scanner,update,catalog}`, `infrastructure/scanner`, `infrastructure/provider/web.rs`, `domain/{scanning,catalog,installation,adoption,version}` và các event `scan://*`. Còn lại 3 route (Dashboard, Ứng dụng, Settings) và 16 lệnh: `system_health`, `storage_get_roots`, `storage_set_roots`, `analytics_usage_stats`, `analytics_set_tracking`, `provider_list`, `provider_get_config`, `provider_set_grant`, `provider_revoke_grants`, `provider_validate_manifest`, `portal_*` (6). Migration 0001–0008 vẫn giữ (CSDL đã áp dụng thì không được thiếu); các bảng của phần đã gỡ không còn được đọc hay ghi. Các mục bên dưới là lịch sử trước khi gỡ.
 
@@ -8,22 +8,22 @@
 
 | Thành phần | Vị trí | Ghi chú |
 |---|---|---|
-| Desktop shell | `src/App.vue`, `src/components/`, `src/views/` | 3 route: Dashboard, Ứng dụng (portal), Settings |
-| Design system | `src/style.css`, `src/components/ui/`, `tailwind.config.js` | Dark theme, focus ring, shadcn-vue conventions |
+| Desktop shell | `app/ui/app.slint`, `app/ui/components/`, `app/ui/pages/` | (Lịch sử, Vue; đã thay bằng Slint, xem mục 6c) |
+| Design system | `app/ui/theme.slint` | (Lịch sử; xem mục 6c) |
 | State/IPC client | `src/stores/app.ts`, `src/lib/ipc.ts`, `src/lib/types.ts` | Error envelope `ok/data` / `ok/error`, Tauri scan/provider events |
-| Config | `src-tauri/src/config.rs` | `config.toml`; privacy tracking **mặc định tắt**; `ProviderConfig` (allowlist gồm `choco.exe`, file URL flag, timeout, `webUrls` do user nhập); `ScanConfig.targets` lưu danh sách thư mục quét; `load_or_init` tự bổ sung entry allowlist mới cho config.toml cũ |
-| Database | `src-tauri/migrations/0001…0008_*.sql` | 8 migrations; `provider_capability_grants`, audit append-only, `0008` bổ sung field consent/hash/command cho `update_jobs` |
-| DB init | `src-tauri/src/infrastructure/database/mod.rs` | SQLx pool, WAL, FK on, busy timeout 5s; assert 8 migrations |
-| Logging | `src-tauri/src/infrastructure/logging.rs` | tracing + daily rolling file trong `StorageRoots.logs` |
-| Domain contracts | `src-tauri/src/domain/` | Analytics, catalog, installation, provider, adoption, scanning, update, version |
+| Config | `app/src/config.rs` | `config.toml`; privacy tracking **mặc định tắt**; `ProviderConfig` (allowlist gồm `choco.exe`, file URL flag, timeout, `webUrls` do user nhập); `ScanConfig.targets` lưu danh sách thư mục quét; `load_or_init` tự bổ sung entry allowlist mới cho config.toml cũ |
+| Database | `app/migrations/0001…0008_*.sql` | 8 migrations; `provider_capability_grants`, audit append-only, `0008` bổ sung field consent/hash/command cho `update_jobs` |
+| DB init | `app/src/infrastructure/database/mod.rs` | SQLx pool, WAL, FK on, busy timeout 5s; assert 8 migrations |
+| Logging | `app/src/infrastructure/logging.rs` | tracing + daily rolling file trong `StorageRoots.logs` |
+| Domain contracts | `app/src/domain/` | Analytics, catalog, installation, provider, adoption, scanning, update, version |
 | Scanner | `domain/scanning.rs`, `infrastructure/scanner/`, `application/scanner.rs` | Multi-stage scan, PE/registry/AppX/WinGet/Scoop adapter, dedup/confidence, checkpoint/resume |
 | Provider domain | `domain/provider.rs`, `domain/adoption.rs` | 9 capability, trust policy, DTO grant/strategy/adoption/version |
 | Provider infra | `infrastructure/provider/{builtin,manifest,process}.rs` | 3 builtin provider, manifest validator, CLI boundary |
 | Provider service | `application/provider.rs` | Seed, grant, strategy ranking, adoption preview/adopt/revoke/list, version check local-only, process audit |
-| IPC commands | `src-tauri/src/commands/mod.rs`, `src-tauri/src/lib.rs` | 41 command snake_case (16 M1/M2 + 14 M3 + 4 UX patch + 2 web lookup + 5 M4 inventory/pipeline) |
-| Error model | `src-tauri/src/error.rs` | `E-PROV-*`, `E-PROC-*`, `E-ADP-*`; `AppErrorDto` có `details?` |
-| Identity | `src-tauri/src/domain/ids.rs`, `time.rs` | `new_id()`, millis → ISO UTC |
-| CI | `.github/workflows/ci.yml` | cargo fmt/clippy/test + npm typecheck/test/build; build-release on tag |
+| IPC commands | `app/src/commands/mod.rs`, `app/src/lib.rs` | 41 command snake_case (16 M1/M2 + 14 M3 + 4 UX patch + 2 web lookup + 5 M4 inventory/pipeline) |
+| Error model | `app/src/error.rs` | `E-PROV-*`, `E-PROC-*`, `E-ADP-*`; `AppErrorDto` có `details?` |
+| Identity | `app/src/domain/ids.rs`, `time.rs` | `new_id()`, millis → ISO UTC |
+| CI | `.github/workflows/ci.yml` | cargo fmt/clippy/test --locked trong `app/` |
 
 ## 2. Tauri commands
 
@@ -71,9 +71,9 @@ Events đã emit: `scan://progress`, `scan://completed`, `scan://cancelled`, `sc
 
 | Gate | Kết quả |
 |---|---|
-| `cargo fmt --manifest-path src-tauri/Cargo.toml --check` | pass |
-| `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings` | pass |
-| `cargo test --manifest-path src-tauri/Cargo.toml --all-targets` | 87 passed, 0 failed |
+| `cargo fmt --manifest-path app/Cargo.toml --check` | pass |
+| `cargo clippy --manifest-path app/Cargo.toml --all-targets -- -D warnings` | pass |
+| `cargo test --manifest-path app/Cargo.toml --all-targets` | 87 passed, 0 failed |
 | `npm run typecheck` | pass |
 | `npm test` | 34 passed (IPC + provider store + UX patch + window/display + version/web + suggestion + URL config + auto inventory config + gated pipeline store) |
 | `npm run build` | pass (`dist/`) |
@@ -109,6 +109,20 @@ Events đã emit: `scan://progress`, `scan://completed`, `scan://cancelled`, `sc
 - `license-format` lấy từ repo private `Glannt/portal-kit`: CI cần secret `PORTAL_KIT_TOKEN` (hoặc repo public).
 - Chưa làm: ghim app, PSH-104 (quản lý tài khoản), PSH-105 (hướng dẫn vận hành), chống quay lui bản phát hành. Chưa thử tay với Worker và bộ cài thật; đường `reqwest` thật và `WindowsHost` (chạy bộ cài, Authenticode) không có unit test.
 
+## 6c. Chuyển giao diện sang Slint (2026-12-16) — `IN_REVIEW`
+
+> Nhánh `feature/slint-ui`, PR về `dev`. ADR-0011 vẫn **Proposed**. Từ mục này trở xuống, các mô tả Tauri/Vue/npm ở trên là lịch sử.
+
+- **Gỡ web:** xóa `src/` (Vue), `index.html`, `package*.json`, cấu hình Vite/TS/Tailwind, `components.json`, `tools/generate_icons.mjs`; job CI `frontend` bỏ. Không còn Tauri, WebView, Node.
+- **Crate ở `app/`** (đổi từ `src-tauri/`): Rust thuần, `slint`/`slint-build`/`i-slint-backend-testing` ghim `=1.19.1`, `rust-version = "1.95"`. `app/.cargo/config.toml`: linker `rust-lld.exe` cho `x86_64-pc-windows-msvc`, `git-fetch-with-cli`. CI chạy trong `app/` (`defaults.run.working-directory`) để đọc file này.
+- **Tầng giữ nguyên:** `application/`, `domain/`, `infrastructure/`, `config.rs`, `error.rs`, migration 0001–0010. `commands/mod.rs` thành `services.rs`: 16 hàm async thuần nhận `&AppState`, không còn `#[tauri::command]`.
+- **`ui_bridge/`** (`shell`, `home`, `apps`, `settings`): nối callback Slint với `services` qua tokio runtime nền; kết quả về luồng UI bằng `Weak::upgrade_in_event_loop`. `view_model.rs`: hàm thuần có unit test (nút theo ưu tiên Cập nhật > Cài > Mở, câu lỗi tiếng Việt, tìm không phân biệt hoa thường và dấu, chữ viết tắt, màu ô = FNV-1a của `id` mod 6, hạn vé).
+- **Giao diện** (`app/ui/`): cửa sổ không viền, thanh tiêu đề tự vẽ (kéo, nhấp đúp phóng to, 6 px mép đổi kích thước), thanh icon trái, ô tìm kiếm giữa, avatar/đăng nhập phải. Trang Trang chủ (tình trạng backend), Ứng dụng (đăng nhập portal, lưới thẻ, Cài/Cập nhật/Mở, Làm mới, Đăng xuất), Cài đặt (thư mục lưu trữ, quyền riêng tư, quyền provider, kiểm manifest), Giới thiệu (có `AboutSlint`, điều kiện giấy phép Royalty-free 2.0). Icon Lucide SVG kèm `ui/icons/LICENSE` (ISC).
+- **Kính mờ:** renderer Skia (`Rectangle.backdrop-blur`), nền cửa sổ trong suốt + `set_system_backdrop(TransientWindow)` và bo góc Round trên Windows 11. Renderer software (đặt `SLINT_BACKEND=winit-software`) không vẽ được blur nên panel dùng `Theme.glass-fill-opaque`. Theme ice-cream (sáng) / charcoal (tối); `config.toml` mục `[ui] theme = "system" | "light" | "dark"` (mặc định `system`, `#[serde(default)]`).
+- **Cửa sổ:** `window_state.rs` lưu `%APPDATA%\PortableSoftwareHub\window.toml` (width, height, x, y, maximized) khi đóng; khôi phục khi mở, vị trí ngoài mọi màn hình thì đặt giữa, kích thước giới hạn trong màn hình, tối thiểu 900x600; lần đầu theo `window_layout::compute_window_size`.
+- **Kiểm tra:** `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked` (lib + `tests/ui_smoke.rs` bằng testing backend), `cargo build --release` pass. `build.rs` bật debug info của Slint ngoài bản release (cần cho `ui_smoke`).
+- **Chưa kiểm tay (owner):** kính mờ ở cả hai theme, `SLINT_BACKEND=winit-software`, đăng nhập portal thật, cài/cập nhật/mở "Sổ Cái", đóng rồi mở lại để kiểm vị trí cửa sổ. Chưa nhúng `.ico` vào exe; chưa có installer.
+
 ## 7. Gate sang M4
 
 - [x] Migration 0006 chạy sạch từ `0001`; assert 6 migrations
@@ -124,13 +138,11 @@ Events đã emit: `scan://progress`, `scan://completed`, `scan://cancelled`, `sc
 
 ```powershell
 cd D:/WorkSpace/project/PortableSoftwareHub
-npm install
-npm run tauri -- dev
-npm run typecheck
-npm test
-cargo test --manifest-path src-tauri/Cargo.toml --all-targets
-cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
-npm run tauri -- build
+cd app
+cargo run
+cargo test --locked
+cargo clippy --all-targets --locked -- -D warnings
+cargo build --release
 ```
 
 Config và DB nằm ở `%APPDATA%\PortableSoftwareHub\`; xóa thư mục này để reset sạch.

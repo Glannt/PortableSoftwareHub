@@ -41,7 +41,7 @@
 ## 2. Cấu trúc source (M1)
 
 ```
-src-tauri/src/
+app/src/
 ├── main.rs, lib.rs
 ├── commands/         scanner_commands.rs, inventory_commands.rs, catalog_commands.rs,
 │                     update_commands.rs, storage_commands.rs, adoption_commands.rs,
@@ -119,7 +119,7 @@ Config thay đổi → invalidate checkpoint scan (xem `SCANNER-ARCHITECTURE.md`
 ## 7. Build & distribution
 
 - Installer build (WiX/NSIS do M7 quyết định) và portable build từ cùng codebase; config path khác nhau như §5.
-- CI GitHub Actions: `cargo test`, `vitest`, `cargo clippy`, `npm run lint`, `tauri build` matrix (x64 trước).
+- CI GitHub Actions (job `rust`, chạy trong `app/`): `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test --locked`.
 
 ## 8. Docs liên quan
 
