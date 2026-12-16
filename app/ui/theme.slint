@@ -7,23 +7,25 @@ export global Theme {
     // false khi renderer không vẽ được backdrop-blur (renderer software).
     in property <bool> blur-supported: true;
     out property <bool> dark: mode == 2 || (mode == 0 && Palette.color-scheme == ColorScheme.dark);
-    // Tiến độ chuyển theme: 0 sáng, 1 tối. Global không có `animate`, nên AppWindow animate
-    // giá trị này rồi gán lại; các màu bên dưới nội suy theo nó.
-    in-out property <float> t: dark ? 1 : 0;
+    // Tiến độ chuyển theme: 0 sáng, 1 tối. Global không có `animate`, nên Timer trong AppWindow
+    // bước giá trị này; các màu bên dưới nội suy theo `e` (t đã làm mượt ease-in-out).
+    // Không bind theo `dark`: binding làm t nhảy ngay khi đổi theme. AppWindow gán lúc init.
+    in-out property <float> t;
+    out property <float> e: t * t * (3 - 2 * t);
 
-    out property <color> bg: #1C1D21.mix(#FFF6EC, t);
-    out property <color> glass-fill-translucent: #2A2C328C.mix(#FFFFFF8C, t);
-    out property <color> glass-fill-opaque: #26272C.mix(#FFFDF8, t);
+    out property <color> bg: #1C1D21.mix(#FFF6EC, e);
+    out property <color> glass-fill-translucent: #2A2C328C.mix(#FFFFFF8C, e);
+    out property <color> glass-fill-opaque: #26272C.mix(#FFFDF8, e);
     out property <brush> glass-fill: blur-supported ? glass-fill-translucent : glass-fill-opaque;
     out property <length> glass-blur: blur-supported ? 24px : 0px;
-    out property <color> glass-border: #FFFFFF1F.mix(#FFFFFFB3, t);
-    out property <color> text: #ECEAE6.mix(#3A2E2A, t);
-    out property <color> text-muted: #A3A09A.mix(#7A6A62, t);
-    out property <color> accent: #F29BBB.mix(#E9799F, t);
-    out property <color> accent-text: #1C1D21.mix(#FFFFFF, t);
-    out property <color> danger: #F59E7B.mix(#C2410C, t);
+    out property <color> glass-border: #FFFFFF1F.mix(#FFFFFFB3, e);
+    out property <color> text: #ECEAE6.mix(#3A2E2A, e);
+    out property <color> text-muted: #A3A09A.mix(#7A6A62, e);
+    out property <color> accent: #F29BBB.mix(#E9799F, e);
+    out property <color> accent-text: #1C1D21.mix(#FFFFFF, e);
+    out property <color> danger: #F59E7B.mix(#C2410C, e);
     // Tối: các ô nhạt đi 20% (alpha CC).
     out property <[color]> tile-hues: [
-        #F8C8DC.transparentize(t * 0.2), #BDE7D6.transparentize(t * 0.2), #D9CCF5.transparentize(t * 0.2),
-        #FFE1A8.transparentize(t * 0.2), #BFD8F7.transparentize(t * 0.2), #F6D1C1.transparentize(t * 0.2)];
+        #F8C8DC.transparentize(e * 0.2), #BDE7D6.transparentize(e * 0.2), #D9CCF5.transparentize(e * 0.2),
+        #FFE1A8.transparentize(e * 0.2), #BFD8F7.transparentize(e * 0.2), #F6D1C1.transparentize(e * 0.2)];
 }
