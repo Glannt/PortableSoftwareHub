@@ -3,6 +3,7 @@ import { Theme } from "theme.slint";
 import { GlassPanel } from "components/glass-panel.slint";
 import { TitleBar } from "components/title-bar.slint";
 import { NavRail } from "components/nav-rail.slint";
+import { Toast } from "components/toast.slint";
 import { AppsPage, Portal, ProductItem } from "pages/apps.slint";
 import { HomePage, HomeData } from "pages/home.slint";
 import { SettingsPage, SettingsData, GrantRow } from "pages/settings.slint";
@@ -21,6 +22,38 @@ component ResizeEdge inherits TouchArea {
             root.resize(root.direction);
         }
     }
+}
+
+// Đốm màu loang: gradient tròn mờ dần về trong suốt. Tâm và cỡ theo tỉ lệ cửa sổ.
+component Blob inherits Rectangle {
+    in property <color> tint;
+    in property <float> cx;
+    in property <float> cy;
+    in property <length> size;
+    // Kích thước vùng chứa (component không đọc được `parent`).
+    in property <length> area-width;
+    in property <length> area-height;
+    x: self.cx * self.area-width - self.size / 2;
+    y: self.cy * self.area-height - self.size / 2;
+    width: self.size;
+    height: self.size;
+    background: @radial-gradient(circle, self.tint 0%, self.tint.transparentize(60%) 35%, transparent 70%);
+}
+
+// Nền cửa sổ vẽ bằng gradient. Không dùng ảnh SVG có feGaussianBlur: Slint rasterize lại ảnh
+// đó mỗi lần đổi kích thước, mất vài giây ở màn 1080p và làm cửa sổ "Not Responding".
+component Backdrop inherits Rectangle {
+    // Độ đậm của đốm: tối nhạt hơn để chữ sáng vẫn đọc được.
+    property <float> strength: Theme.dark ? 0.25 : 0.85;
+    property <length> unit: Math.max(self.width, self.height);
+    background: Theme.bg.transparentize(10%);
+
+    Blob { tint: #F8C8DC.transparentize(1 - root.strength); cx: 0.16; cy: 0.22; size: root.unit * 0.6; area-width: root.width; area-height: root.height; }
+    Blob { tint: #BFD8F7.transparentize(1 - root.strength); cx: 0.81; cy: 0.18; size: root.unit * 0.56; area-width: root.width; area-height: root.height; }
+    Blob { tint: #D9CCF5.transparentize(1 - root.strength); cx: 0.51; cy: 0.56; size: root.unit * 0.62; area-width: root.width; area-height: root.height; }
+    Blob { tint: #BDE7D6.transparentize(1 - root.strength); cx: 0.14; cy: 0.86; size: root.unit * 0.52; area-width: root.width; area-height: root.height; }
+    Blob { tint: #FFE1A8.transparentize(1 - root.strength); cx: 0.86; cy: 0.82; size: root.unit * 0.58; area-width: root.width; area-height: root.height; }
+    Blob { tint: #F6D1C1.transparentize(1 - root.strength); cx: 0.62; cy: 0.96; size: root.unit * 0.44; area-width: root.width; area-height: root.height; }
 }
 
 export component AppWindow inherits Window {
@@ -52,13 +85,7 @@ export component AppWindow inherits Window {
     preferred-width: 1100px;
     preferred-height: 720px;
 
-    Image {
-        source: Theme.dark ? @image-url("images/backdrop-charcoal.svg") : @image-url("images/backdrop-ice-cream.svg");
-        width: 100%;
-        height: 100%;
-        image-fit: cover;
-        accessible-role: none;
-    }
+    Backdrop { }
 
     VerticalLayout {
         TitleBar {
@@ -102,6 +129,14 @@ export component AppWindow inherits Window {
                 }
             }
         }
+    }
+
+    // Toast lỗi: giữa, cách đáy 2.5rem, trên mọi trang.
+    if Portal.error != "": Toast {
+        text: Portal.error;
+        x: (root.width - self.width) / 2;
+        y: root.height - self.height - 2.5rem;
+        dismissed => { Portal.error = ""; }
     }
 
     // 6 px quanh mép; ẩn khi phóng to.

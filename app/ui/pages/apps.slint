@@ -3,7 +3,6 @@ import { GlassPanel } from "../components/glass-panel.slint";
 import { PillButton } from "../components/button.slint";
 import { TextField } from "../components/text-field.slint";
 import { Section } from "../components/section.slint";
-import { ErrorBanner } from "../components/error-banner.slint";
 import { AppTile, ProductItem } from "../components/app-tile.slint";
 
 export { ProductItem }
@@ -19,12 +18,14 @@ export global Portal {
     // Số thẻ "update" / "open" trong `products`, để Trang chủ ẩn section rỗng.
     in property <int> update-count;
     in property <int> open-count;
-    in property <string> error;
+    // Hiện bằng toast ở app.slint; toast tự xóa sau 5 giây.
+    in-out property <string> error;
     in property <bool> busy;
     // Nối hai chiều với ô mật khẩu; Rust xóa ngay khi gửi.
     in-out property <string> password;
     callback login(string, string);
     callback install(string);
+    callback uninstall(string);
     callback open(string);
     callback refresh();
     callback logout();
@@ -37,10 +38,6 @@ export component AppsPage inherits VerticalLayout {
     in property <string> query;
     spacing: 16px;
     alignment: start;
-
-    if Portal.error != "": ErrorBanner {
-        text: Portal.error;
-    }
 
     if !Portal.signed-in: HorizontalLayout {
         alignment: start;
@@ -114,6 +111,7 @@ export component AppsPage inherits VerticalLayout {
                 item: item;
                 busy: Portal.busy;
                 install(id) => { Portal.install(id); }
+                uninstall(id) => { Portal.uninstall(id); }
                 open(id) => { Portal.open(id); }
             }
         }

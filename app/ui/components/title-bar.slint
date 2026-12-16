@@ -60,43 +60,52 @@ export component TitleBar inherits Rectangle {
             alignment: end;
             width: 240px;
 
+            // Làm mới cả tình trạng backend và danh sách app; icon xoay trong lúc portal đang chạy.
             IconButton {
-                icon: @image-url("../icons/refresh-cw.svg");
-                label: "Làm mới tình trạng";
+                // Icon tĩnh ẩn đi khi đang xoay (Image bên dưới thay chỗ).
+                icon: Portal.busy ? @image-url("") : @image-url("../icons/refresh-cw.svg");
+                label: "Làm mới";
                 height: 48px;
                 border-radius: 0;
-                clicked => { HomeData.refresh(); }
-            }
-
-            if Portal.signed-in: Rectangle {
-                y: (root.height - self.height) / 2;
-                width: 32px;
-                height: 32px;
-                border-radius: 16px;
-                background: Theme.accent;
-                accessible-role: button;
-                accessible-label: "Tài khoản";
-                accessible-action-default => { menu.show(); }
-
-                TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { menu.show(); }
+                enabled: !Portal.busy;
+                clicked => {
+                    HomeData.refresh();
+                    Portal.refresh();
                 }
 
-                Text {
-                    text: Portal.account-initials;
-                    color: Theme.accent-text;
-                    font-size: 13px;
-                    font-weight: 600;
+                Image {
+                    source: @image-url("../icons/refresh-cw.svg");
+                    width: 16px;
+                    height: 16px;
+                    colorize: Theme.text;
+                    visible: Portal.busy;
+                    transform-rotation: Portal.busy ? (animation-tick() / 1s) * 360deg : 0deg;
                     accessible-role: none;
                 }
+            }
+
+            if Portal.signed-in: IconButton {
+                y: (root.height - self.height) / 2;
+                width: 36px;
+                height: 32px;
+                icon: @image-url("../icons/sliders-horizontal.svg");
+                icon-size: 18px;
+                label: "Tài khoản \{Portal.account}";
+                clicked => { menu.show(); }
 
                 menu := PopupWindow {
-                    x: self.width * -1 + 32px;
+                    x: parent.width - self.width;
                     y: 40px;
                     width: 280px;
 
-                    Rectangle {
+                    panel := Rectangle {
+                        // Mở ra: phóng từ 92% lên 100% và hiện dần, neo ở góc trên phải.
+                        property <bool> open;
+                        init => { self.open = true; }
+                        opacity: self.open ? 1 : 0;
+                        transform-scale: self.open ? 1 : 0.92;
+                        transform-origin: { x: self.width, y: 0 };
+                        animate opacity, transform-scale { duration: 160ms; easing: ease-out; }
                         background: Theme.glass-fill-opaque;
                         border-radius: 12px;
                         border-width: 1px;

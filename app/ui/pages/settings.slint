@@ -16,6 +16,52 @@ export struct GrantRow {
     granted: bool,
 }
 
+// Một tab chọn theme: icon + chữ; chọn thì gọi `SettingsData.set-theme(mode)`.
+component ThemeTab inherits Rectangle {
+    in property <image> icon;
+    in property <string> text;
+    in property <int> mode;
+    property <bool> selected: Theme.mode == root.mode;
+
+    height: 30px;
+    border-radius: 15px;
+    background: root.selected ? Theme.accent : (touch.has-hover ? Theme.glass-fill : transparent);
+    animate background { duration: 120ms; }
+    accessible-role: tab;
+    accessible-label: root.text;
+    accessible-item-selected: root.selected;
+    accessible-action-default => { SettingsData.set-theme(root.mode); }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { SettingsData.set-theme(root.mode); }
+    }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 14px;
+        spacing: 6px;
+
+        Image {
+            source: root.icon;
+            width: 15px;
+            height: 15px;
+            y: (root.height - self.height) / 2;
+            colorize: root.selected ? Theme.accent-text : Theme.text;
+            accessible-role: none;
+        }
+
+        Text {
+            text: root.text;
+            color: root.selected ? Theme.accent-text : Theme.text;
+            font-size: 13px;
+            font-weight: 600;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+    }
+}
+
 // Trạng thái trang Cài đặt; Rust (ui_bridge/settings.rs) đặt các property và xử lý callback.
 export global SettingsData {
     // Thứ tự: apps, downloads, cache, backups, repository, logs.
@@ -81,25 +127,23 @@ export component SettingsPage inherits VerticalLayout {
         title: "Giao diện";
 
         HorizontalLayout {
-            spacing: 8px;
             alignment: start;
 
-            PillButton {
-                text: "Theo hệ thống";
-                primary: Theme.mode == 0;
-                clicked => { SettingsData.set-theme(0); }
-            }
+            // Nhóm tab theme: một ô nền kính, tab đang chọn tô accent.
+            Rectangle {
+                border-radius: 18px;
+                border-width: 1px;
+                border-color: Theme.glass-border;
+                background: Theme.glass-fill;
 
-            PillButton {
-                text: "Ice-cream";
-                primary: Theme.mode == 1;
-                clicked => { SettingsData.set-theme(1); }
-            }
+                HorizontalLayout {
+                    padding: 3px;
+                    spacing: 2px;
 
-            PillButton {
-                text: "Charcoal";
-                primary: Theme.mode == 2;
-                clicked => { SettingsData.set-theme(2); }
+                    ThemeTab { icon: @image-url("../icons/monitor.svg"); text: "Theo hệ thống"; mode: 0; }
+                    ThemeTab { icon: @image-url("../icons/sun.svg"); text: "Ice-cream"; mode: 1; }
+                    ThemeTab { icon: @image-url("../icons/moon.svg"); text: "Charcoal"; mode: 2; }
+                }
             }
         }
     }

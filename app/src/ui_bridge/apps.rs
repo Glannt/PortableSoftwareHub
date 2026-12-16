@@ -1,17 +1,21 @@
-//! Trang Ứng dụng: đăng nhập portal, danh sách sản phẩm, Cài / Cập nhật / Mở, Làm mới, Đăng xuất.
+//! Trang Ứng dụng: đăng nhập portal, danh sách sản phẩm, Cài / Cập nhật / Mở / Gỡ, Làm mới, Đăng xuất.
 
 use super::run_async;
 use crate::{
-    application::portal::{PortalView, ProductView},
+    application::portal::{self, PortalView, ProductView},
     error::CommandResult,
+    infrastructure::exe_icon,
     services,
     state::AppState,
     view_model::{self, ProductAction},
     AppWindow, Portal, ProductItem,
 };
-use slint::{ComponentHandle, ModelRc, VecModel};
+use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 use std::{
+    cell::RefCell,
+    collections::HashMap,
     future::Future,
+    path::Path,
     pin::Pin,
     sync::{Arc, Mutex},
 };
@@ -26,6 +30,7 @@ pub trait PortalOps: Send + Sync {
     fn logout(&self) -> OpFuture<PortalView>;
     fn refresh(&self) -> OpFuture<PortalView>;
     fn install(&self, product_id: String) -> OpFuture<PortalView>;
+    fn uninstall(&self, product_id: String) -> OpFuture<PortalView>;
     fn open(&self, product_id: String) -> OpFuture<()>;
 }
 
@@ -52,6 +57,10 @@ impl PortalOps for Services {
         let state = self.0.clone();
         Box::pin(async move { services::portal_install(&state, product_id).await })
     }
+    fn uninstall(&self, product_id: String) -> OpFuture<PortalView> {
+        let state = self.0.clone();
+        Box::pin(async move { services::portal_uninstall(&state, product_id).await })
+    }
     fn open(&self, product_id: String) -> OpFuture<()> {
         let state = self.0.clone();
         Box::pin(async move { services::portal_open(&state, product_id).await })
@@ -63,10 +72,51 @@ pub fn wire(window: &AppWindow, rt: &Handle, state: &AppState) {
     let ops: Arc<dyn PortalOps> = Arc::new(Services(state.clone()));
     let products = wire_with(window, rt, ops.clone());
     if begin(window) {
+        // Hiện ngay bản đã lưu (không mạng), rồi làm mới vé + manifest để có nút Cài / Cập nhật.
+        let (weak, rt2, ops2, products2) =
+            (window.as_weak(), rt.clone(), ops.clone(), products.clone());
         run_async(rt, window.as_weak(), ops.status(), move |w, r| {
-            apply_view(w, &products, r)
+            apply_view(w, &products, r);
+            quiet_refresh(w, &rt2, ops2.clone(), products2.clone());
+            schedule_refresh(weak, rt2, ops2, products2);
         });
     }
+}
+
+/// Làm mới nền mỗi `REFRESH_INTERVAL` trong lúc app mở.
+fn schedule_refresh(
+    weak: slint::Weak<AppWindow>,
+    rt: Handle,
+    ops: Arc<dyn PortalOps>,
+    products: Products,
+) {
+    let handle = rt.clone();
+    handle.spawn(async move {
+        loop {
+            tokio::time::sleep(portal::REFRESH_INTERVAL).await;
+            let (rt, ops, products) = (rt.clone(), ops.clone(), products.clone());
+            if weak
+                .upgrade_in_event_loop(move |w| quiet_refresh(&w, &rt, ops, products))
+                .is_err()
+            {
+                return;
+            }
+        }
+    });
+}
+
+/// Làm mới không báo lỗi lên UI (lúc khởi động, theo lịch); đang có thao tác khác thì bỏ lượt này.
+fn quiet_refresh(w: &AppWindow, rt: &Handle, ops: Arc<dyn PortalOps>, products: Products) {
+    if !begin(w) {
+        return;
+    }
+    run_async(rt, w.as_weak(), ops.refresh(), move |w, r| match r {
+        Ok(view) => apply_view(w, &products, Ok(view)),
+        Err(e) => {
+            tracing::info!(code = %e.code, "portal refresh skipped");
+            w.global::<Portal>().set_busy(false);
+        }
+    });
 }
 
 /// Danh sách đầy đủ (chưa lọc) theo phiên hiện tại; `Portal.products` là bản đã lọc.
@@ -108,6 +158,21 @@ pub fn wire_with(window: &AppWindow, rt: &Handle, ops: Arc<dyn PortalOps>) -> Pr
             }
             let products = products.clone();
             run_async(&rt, weak.clone(), ops.install(id.into()), move |w, r| {
+                apply_view(w, &products, r)
+            });
+        }
+    });
+
+    portal.on_uninstall({
+        let (weak, rt, ops, products) =
+            (window.as_weak(), rt.clone(), ops.clone(), products.clone());
+        move |id| {
+            let Some(w) = weak.upgrade() else { return };
+            if !begin(&w) {
+                return;
+            }
+            let products = products.clone();
+            run_async(&rt, weak.clone(), ops.uninstall(id.into()), move |w, r| {
                 apply_view(w, &products, r)
             });
         }
@@ -249,5 +314,37 @@ fn product_item(p: &ProductView) -> ProductItem {
         .into(),
         secondary_open: actions.contains(&ProductAction::Update)
             && actions.contains(&ProductAction::Open),
+        can_uninstall: p.can_uninstall,
+        icon: p
+            .icon_path
+            .as_deref()
+            .and_then(exe_icon)
+            .unwrap_or_default(),
     }
+}
+
+/// Cỡ đọc icon: thẻ vẽ 96 px, lấy gấp đôi cho màn hình scale 200%.
+const ICON_SIZE: u32 = 192;
+
+thread_local! {
+    // `slint::Image` chỉ sống trên luồng UI; mỗi lần gõ tìm kiếm dựng lại thẻ nên giữ lại ảnh.
+    // shortcut: khóa theo đường dẫn, app đổi icon sau cập nhật thì phải mở lại Hub mới thấy.
+    static ICONS: RefCell<HashMap<String, Option<Image>>> = RefCell::default();
+}
+
+fn exe_icon(path: &str) -> Option<Image> {
+    ICONS.with_borrow_mut(|cache| {
+        cache
+            .entry(path.to_string())
+            .or_insert_with(|| {
+                let icon = exe_icon::extract(Path::new(path), ICON_SIZE)?;
+                let buffer = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
+                    &icon.pixels,
+                    icon.width,
+                    icon.height,
+                );
+                Some(Image::from_rgba8(buffer))
+            })
+            .clone()
+    })
 }

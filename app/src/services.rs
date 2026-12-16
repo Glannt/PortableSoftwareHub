@@ -156,9 +156,11 @@ pub async fn portal_refresh(state: &AppState) -> CommandResult<portal::PortalVie
     let root = portal::root_key()?;
     let http = ReqwestPortalHttp::new(DOC_TIMEOUT).map_err(AppError::from)?;
     let result = portal::sync(&state.pool, &http, &root, &state.portal_appdata()?).await;
-    // Mất mạng không phải lỗi hiển thị: giữ phiên + danh mục đã lưu; các lỗi khác báo lên UI.
+    // Mất mạng hoặc chưa đăng nhập không phải lỗi hiển thị: giữ phiên + danh mục đã lưu,
+    // vẫn tải manifest để danh mục có nút Cài. Các lỗi khác báo lên UI.
     match result {
-        Ok(()) | Err(AppError::Portal(PortalError::NetworkUnavailable)) => {}
+        Ok(())
+        | Err(AppError::Portal(PortalError::NetworkUnavailable | PortalError::SignedOut)) => {}
         Err(e) => return Err(e.into()),
     }
     portal::refresh_latest(&state.pool, &http, &root, &state.portal_latest).await?;
@@ -187,6 +189,17 @@ pub async fn portal_install(
     )
     .await?;
     portal::refresh_latest(&state.pool, &http, &root, &state.portal_latest).await?;
+    portal_view(state).await
+}
+
+/// Gỡ app đã cài bằng bộ gỡ của nó (không cần phiên), rồi trả danh sách mới.
+pub async fn portal_uninstall(
+    state: &AppState,
+    product_id: String,
+) -> CommandResult<portal::PortalView> {
+    let root = portal::root_key()?;
+    let host = portal_host(state).await;
+    portal::uninstall(&state.pool, &host, &root, &product_id).await?;
     portal_view(state).await
 }
 

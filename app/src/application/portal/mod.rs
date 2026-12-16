@@ -3,7 +3,7 @@
 use crate::{
     domain::{ids::new_id, time::now_millis},
     error::{AppError, AppResult, PortalError},
-    infrastructure::portal_http::{PortalHttp, ReqwestPortalHttp, DOC_TIMEOUT},
+    infrastructure::portal_http::PortalHttp,
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use chrono::{DateTime, Utc};
@@ -15,11 +15,7 @@ use license_format::{
 use serde::Serialize;
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
-use std::{
-    collections::BTreeSet,
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::{collections::BTreeSet, path::Path, time::Duration};
 
 /// Khóa công khai gốc (base64url) — đổi khóa cần phát hành bản PSH mới.
 const ROOT_KEY: &str = "TiT12bqbjQfKLVF86fw7qrHnpTOT1i90CPjtHK8UUQg";
@@ -55,6 +51,9 @@ pub struct ProductView {
     pub can_install: bool,
     pub can_update: bool,
     pub can_open: bool,
+    pub can_uninstall: bool,
+    /// Tệp chạy của app đã cài, để lấy icon làm ảnh thẻ.
+    pub icon_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -328,6 +327,15 @@ pub async fn view(
                         .as_ref()
                         .and_then(|i| i.exe.as_ref())
                         .is_some_and(|e| e.is_file()),
+                    can_uninstall: installed
+                        .as_ref()
+                        .and_then(|i| i.uninstaller.as_ref())
+                        .is_some_and(|e| e.is_file()),
+                    icon_path: installed
+                        .as_ref()
+                        .and_then(|i| i.exe.as_ref())
+                        .filter(|e| e.is_file())
+                        .map(|e| e.to_string_lossy().into_owned()),
                     installed_version: installed.map(|i| i.version),
                     latest_version: newest.map(|l| l.version.clone()),
                     id: p.id.to_string(),
@@ -478,27 +486,10 @@ pub async fn sync(
     Ok(())
 }
 
-/// Chạy nền: làm mới lúc khởi động rồi mỗi 6 giờ. Không chặn UI, không có phiên thì bỏ qua.
-pub async fn run_background(pool: SqlitePool, appdata: PathBuf, latest: LatestCache) {
-    let (Ok(http), Ok(root)) = (ReqwestPortalHttp::new(DOC_TIMEOUT), root_key()) else {
-        return;
-    };
-    loop {
-        if let Err(e) = sync(&pool, &http, &root, &appdata).await {
-            tracing::info!(code = e.code(), "portal background refresh skipped");
-        }
-        // Không có phiên vẫn tải manifest: danh mục hiện cho cả người chưa đăng nhập.
-        if let Err(e) = refresh_latest(&pool, &http, &root, &latest).await {
-            tracing::info!(code = e.code(), "portal manifest refresh skipped");
-        }
-        tokio::time::sleep(REFRESH_INTERVAL).await;
-    }
-}
-
 mod install;
 pub use install::{
-    exe_from_display_icon, fetch_manifest, install, installed_app, open, pick_asset,
-    refresh_latest, AppHost, InstalledApp, Latest, LatestCache, WindowsHost,
+    exe_from_command, exe_from_display_icon, fetch_manifest, install, installed_app, open,
+    pick_asset, refresh_latest, uninstall, AppHost, InstalledApp, Latest, LatestCache, WindowsHost,
     INSTALL_DOWNLOAD_TIMEOUT, UNINSTALL_KEY,
 };
 
