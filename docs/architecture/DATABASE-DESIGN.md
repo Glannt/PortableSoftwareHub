@@ -11,7 +11,7 @@
 | Enum | `TEXT CHECK (col IN (...))` — SQLx map sang Rust enum ở boundary |
 | JSON | `TEXT` chứa JSON hợp lệ, mặc định `'{}'` hoặc `'[]'` |
 | Xóa | Hard delete với `ON DELETE CASCADE/SET NULL`; `audit_events` **append-only** |
-| Migration | `src-tauri/migrations/0001_core.sql` … `0005_integrity.sql`; chạy bằng `sqlx::migrate!()` |
+| Migration | `app/migrations/0001_core.sql` … `0005_integrity.sql`; chạy bằng `sqlx::migrate!()` |
 
 `Cargo` feature: `sqlx = { version = "0.8", features = ["runtime-tokio", "sqlite", "macros", "uuid", "chrono"] }`. Dùng `query_as!` compile-time checked khi có `DATABASE_URL`; CI dùng `sqlx-data.json` offline mode.
 

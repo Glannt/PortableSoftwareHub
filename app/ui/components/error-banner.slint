@@ -1,0 +1,26 @@
+import { Theme } from "../theme.slint";
+
+// Dòng báo lỗi đầu trang. Slint 1.19 không có role "alert": dùng live region assertive.
+export component ErrorBanner inherits Rectangle {
+    in property <string> text;
+
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: Theme.danger;
+    background: Theme.danger.with-alpha(0.1);
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text;
+    accessible-live-region: assertive;
+
+    HorizontalLayout {
+        padding: 10px;
+
+        Text {
+            text: root.text;
+            color: Theme.danger;
+            font-size: 13px;
+            wrap: word-wrap;
+            accessible-role: none;
+        }
+    }
+}

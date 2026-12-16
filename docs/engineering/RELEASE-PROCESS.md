@@ -6,13 +6,12 @@ Semantic version `MAJOR.MINOR.PATCH`. MVP sẽ là `0.1.x` cho đến khi 15 rel
 
 ## 2. CI pipeline (GitHub Actions)
 
-1. `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test --all-targets`.
-2. `npm ci`, `npm run lint`, `npm run test` (Vitest), `npm run build`.
-3. SQLx offline check (`SQLX_OFFLINE=true`) với `sqlx-data.json` committed.
-4. `tauri build` matrix: `windows-x86_64` (P0), `windows-aarch64` (P2), artifact installer + portable.
-5. E2E Playwright trên Windows runner cho J1/J2/J4/J6.
-6. Security fixtures test (manifest độc hại, CLI deny, export scrub).
-7. Upload artifact + checksum SHA-256.
+1. Trong `app/`: `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked`.
+2. SQLx offline check (`SQLX_OFFLINE=true`) với `sqlx-data.json` committed.
+3. `cargo build --release` (`windows-x86_64` P0, `windows-aarch64` P2); artifact là `portable-software-hub.exe` (chưa có installer).
+4. E2E Playwright trên Windows runner cho J1/J2/J4/J6.
+5. Security fixtures test (manifest độc hại, CLI deny, export scrub).
+6. Upload artifact + checksum SHA-256.
 
 ## 3. Build modes
 

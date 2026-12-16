@@ -1,0 +1,235 @@
+import { TextEdit } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { GlassPanel } from "../components/glass-panel.slint";
+import { PillButton } from "../components/button.slint";
+import { TextField } from "../components/text-field.slint";
+import { Section } from "../components/section.slint";
+import { Toggle } from "../components/toggle.slint";
+
+// Một capability của một provider. `capability == ""`: provider không khai báo capability có side-effect.
+export struct GrantRow {
+    provider-id: string,
+    name: string,
+    trust: string,
+    capability: string,
+    label: string,
+    granted: bool,
+}
+
+// Trạng thái trang Cài đặt; Rust (ui_bridge/settings.rs) đặt các property và xử lý callback.
+export global SettingsData {
+    // Thứ tự: apps, downloads, cache, backups, repository, logs.
+    in-out property <[string]> roots;
+    in property <bool> tracking;
+    in property <[GrantRow]> grants;
+    in property <string> message;
+    // "" | "valid" | "invalid".
+    in property <string> manifest-state;
+    callback save-roots([string]);
+    callback set-tracking(bool);
+    callback set-grant(string, string, bool);
+    callback revoke(string);
+    callback validate-manifest(string);
+    // 0 theo hệ thống, 1 Ice-cream, 2 Charcoal (cùng giá trị với Theme.mode).
+    callback set-theme(int);
+}
+
+component Hint inherits Text {
+    color: Theme.text-muted;
+    font-size: 12px;
+    wrap: word-wrap;
+    accessible-role: none;
+}
+
+component RootField inherits VerticalLayout {
+    in property <string> label;
+    in property <string> hint;
+    in-out property <string> text;
+    spacing: 2px;
+
+    TextField {
+        label: root.label;
+        text <=> root.text;
+    }
+
+    Hint { text: root.hint; }
+}
+
+component Card inherits GlassPanel {
+    VerticalLayout {
+        padding: 20px;
+        spacing: 12px;
+        @children
+    }
+}
+
+export component SettingsPage inherits VerticalLayout {
+    spacing: 16px;
+    alignment: start;
+
+    if SettingsData.message != "": Text {
+        text: SettingsData.message;
+        color: Theme.accent;
+        font-size: 13px;
+        wrap: word-wrap;
+        accessible-role: AccessibleRole.text;
+        accessible-label: self.text;
+        accessible-live-region: polite;
+    }
+
+    Section {
+        title: "Giao diện";
+
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+
+            PillButton {
+                text: "Theo hệ thống";
+                primary: Theme.mode == 0;
+                clicked => { SettingsData.set-theme(0); }
+            }
+
+            PillButton {
+                text: "Ice-cream";
+                primary: Theme.mode == 1;
+                clicked => { SettingsData.set-theme(1); }
+            }
+
+            PillButton {
+                text: "Charcoal";
+                primary: Theme.mode == 2;
+                clicked => { SettingsData.set-theme(2); }
+            }
+        }
+    }
+
+    Section {
+        title: "Thư mục lưu trữ";
+
+        Card {
+            Hint { text: "Mọi đường dẫn được kiểm tra trước khi ghi cấu hình."; }
+
+            apps := RootField { label: "Ứng dụng"; hint: "Ứng dụng do Hub quản lý"; text: SettingsData.roots[0]; }
+            downloads := RootField { label: "Tải về"; hint: "Tệp đang tải và đã tải xong"; text: SettingsData.roots[1]; }
+            cache := RootField { label: "Bộ nhớ đệm"; hint: "Siêu dữ liệu provider, biểu tượng"; text: SettingsData.roots[2]; }
+            backups := RootField { label: "Sao lưu"; hint: "Chính sách sao lưu của từng bản cài"; text: SettingsData.roots[3]; }
+            repository := RootField { label: "Kho"; hint: "Manifest tự tạo"; text: SettingsData.roots[4]; }
+            logs := RootField { label: "Nhật ký"; hint: "Nhật ký hoạt động của ứng dụng"; text: SettingsData.roots[5]; }
+
+            HorizontalLayout {
+                alignment: start;
+
+                PillButton {
+                    text: "Lưu cấu hình";
+                    clicked => {
+                        SettingsData.save-roots([apps.text, downloads.text, cache.text, backups.text, repository.text, logs.text]);
+                    }
+                }
+            }
+        }
+    }
+
+    Section {
+        title: "Quyền riêng tư";
+
+        Card {
+            Toggle {
+                text: "Bật theo dõi mức sử dụng cá nhân";
+                hint: "Mặc định tắt, chỉ bật khi bạn chọn. Chỉ lưu dữ liệu tối thiểu, không gửi lên mạng; có thể xóa lịch sử.";
+                checked: SettingsData.tracking;
+                toggled(on) => { SettingsData.set-tracking(on); }
+            }
+        }
+    }
+
+    Section {
+        title: "Quyền của provider";
+
+        Card {
+            Hint {
+                text: "Quyền chỉ đọc không cần cấp. Quyền làm thay đổi máy chỉ chạy sau khi bạn cấp riêng từng quyền và provider đạt mức tin cậy tối thiểu.";
+            }
+
+            for row[i] in SettingsData.grants: VerticalLayout {
+                spacing: 8px;
+
+                // Dòng đầu của mỗi provider: tên, trust, nút thu hồi.
+                if i == 0 || SettingsData.grants[i - 1].provider-id != row.provider-id: HorizontalLayout {
+                    padding-top: i == 0 ? 0px : 12px;
+                    spacing: 12px;
+
+                    VerticalLayout {
+                        alignment: center;
+
+                        Text {
+                            text: row.name;
+                            color: Theme.text;
+                            font-size: 14px;
+                            font-weight: 600;
+                            accessible-role: none;
+                        }
+
+                        Hint { text: "Mức tin cậy: \{row.trust == "official" ? "chính thức" : row.trust == "trusted" ? "tin cậy" : row.trust == "community" ? "cộng đồng" : "chưa tin cậy"}"; }
+                    }
+
+                    PillButton {
+                        text: "Thu hồi tất cả";
+                        primary: false;
+                        accessible-label: "Thu hồi tất cả của \{row.name}";
+                        clicked => { SettingsData.revoke(row.provider-id); }
+                    }
+                }
+
+                if row.capability == "": Hint {
+                    text: "Provider này không khai báo quyền nào làm thay đổi máy.";
+                }
+
+                // Trust tối thiểu như ProviderDescriptor::allows: uninstall cần trusted, còn lại community.
+                if row.capability != "": Toggle {
+                    property <bool> blocked: row.capability == "uninstall" ? !(row.trust == "trusted" || row.trust == "official") : row.trust == "untrusted";
+                    text: row.label;
+                    hint: self.blocked ? "Mức tin cậy chưa đủ: quyền này bị chặn" : "";
+                    checked: row.granted;
+                    enabled: !self.blocked;
+                    toggled(on) => { SettingsData.set-grant(row.provider-id, row.capability, on); }
+                }
+            }
+        }
+    }
+
+    Section {
+        title: "Kiểm tra manifest";
+
+        Card {
+            Hint { text: "Dùng để kiểm tra manifest trước khi đưa vào kho; không tự động áp dụng."; }
+
+            manifest := TextEdit {
+                height: 160px;
+                font-size: 12px;
+                accessible-label: "Nội dung manifest (JSON)";
+            }
+
+            HorizontalLayout {
+                spacing: 12px;
+                alignment: start;
+
+                PillButton {
+                    text: "Kiểm tra";
+                    enabled: manifest.text != "";
+                    clicked => { SettingsData.validate-manifest(manifest.text); }
+                }
+
+                if SettingsData.manifest-state != "": Text {
+                    text: SettingsData.manifest-state == "valid" ? "Manifest hợp lệ." : "Manifest bị từ chối. Xem thông báo phía trên.";
+                    color: SettingsData.manifest-state == "valid" ? Theme.accent : Theme.danger;
+                    font-size: 13px;
+                    vertical-alignment: center;
+                    accessible-role: AccessibleRole.text;
+                    accessible-label: self.text;
+                    accessible-live-region: polite;
+                }
+            }
+        }
+    }
+}

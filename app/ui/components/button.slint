@@ -1,0 +1,71 @@
+import { Theme } from "../theme.slint";
+
+// Nút chỉ có icon (nút cửa sổ, avatar). Nhãn tiếng Việt nằm ở accessible-label.
+export component IconButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <length> icon-size: 16px;
+    in property <brush> hover-background: Theme.glass-fill;
+    in property <color> hover-icon-color: Theme.text;
+    callback clicked();
+
+    width: 46px;
+    height: 32px;
+    border-radius: 6px;
+    background: touch.has-hover ? hover-background : transparent;
+    accessible-role: button;
+    accessible-label: label;
+    accessible-action-default => { touch.clicked(); }
+
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+
+    Image {
+        source: root.icon;
+        width: root.icon-size;
+        height: root.icon-size;
+        colorize: touch.has-hover ? root.hover-icon-color : Theme.text;
+    }
+}
+
+// Nút dạng viên thuốc có chữ. `primary` tô màu accent.
+export component PillButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> primary: true;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    height: 30px;
+    min-width: 64px;
+    border-radius: self.height / 2;
+    opacity: enabled ? 1 : 0.5;
+    background: primary ? (touch.has-hover && enabled ? Theme.accent.darker(10%) : Theme.accent) : (touch.has-hover && enabled ? Theme.glass-fill : transparent);
+    border-width: primary ? 0 : 1px;
+    border-color: Theme.glass-border;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: enabled;
+    accessible-action-default => { if (enabled) { root.clicked(); } }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+
+        Text {
+            text: root.text;
+            color: root.primary ? Theme.accent-text : Theme.text;
+            font-size: 13px;
+            font-weight: 600;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+    }
+}

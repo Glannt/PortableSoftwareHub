@@ -1,0 +1,25 @@
+import { Palette } from "std-widgets.slint";
+
+// Bảng màu ice-cream (sáng) / charcoal (tối), xem kế hoạch Slint migration.
+export global Theme {
+    // 0 theo hệ thống, 1 sáng, 2 tối.
+    in-out property <int> mode: 0;
+    // false khi renderer không vẽ được backdrop-blur (renderer software).
+    in property <bool> blur-supported: true;
+    out property <bool> dark: mode == 2 || (mode == 0 && Palette.color-scheme == ColorScheme.dark);
+
+    out property <color> bg: dark ? #1C1D21 : #FFF6EC;
+    out property <color> glass-fill-translucent: dark ? #2A2C328C : #FFFFFF8C;
+    out property <color> glass-fill-opaque: dark ? #26272C : #FFFDF8;
+    out property <brush> glass-fill: blur-supported ? glass-fill-translucent : glass-fill-opaque;
+    out property <length> glass-blur: blur-supported ? 24px : 0px;
+    out property <color> glass-border: dark ? #FFFFFF1F : #FFFFFFB3;
+    out property <color> text: dark ? #ECEAE6 : #3A2E2A;
+    out property <color> text-muted: dark ? #A3A09A : #7A6A62;
+    out property <color> accent: dark ? #F29BBB : #E9799F;
+    out property <color> accent-text: dark ? #1C1D21 : #FFFFFF;
+    out property <color> danger: dark ? #F59E7B : #C2410C;
+    out property <[color]> tile-hues: dark
+        ? [#F8C8DCCC, #BDE7D6CC, #D9CCF5CC, #FFE1A8CC, #BFD8F7CC, #F6D1C1CC]
+        : [#F8C8DC, #BDE7D6, #D9CCF5, #FFE1A8, #BFD8F7, #F6D1C1];
+}

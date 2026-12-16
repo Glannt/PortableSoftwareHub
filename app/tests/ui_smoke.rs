@@ -1,0 +1,276 @@
+use i_slint_backend_testing::{AccessibleRole, ElementHandle};
+use portable_software_hub_lib::{
+    application::portal::PortalView,
+    config::ThemeMode,
+    error::AppErrorDto,
+    ui_bridge::{
+        apps::{wire_with, OpFuture, PortalOps},
+        settings::{apply_saved_roots, wire_manifest},
+        shell::wire as wire_shell,
+    },
+    AppWindow, Portal, ProductItem, SettingsData, Theme,
+};
+use slint::{Brush, ComponentHandle, Model, ModelRc, SharedString, VecModel};
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc, Mutex,
+};
+
+fn app() -> AppWindow {
+    i_slint_backend_testing::init_no_event_loop();
+    AppWindow::new().unwrap()
+}
+
+#[test]
+fn nav_has_four_pages_with_labels() {
+    let app = app();
+    for label in ["Trang chủ", "Ứng dụng", "Cài đặt", "Giới thiệu"] {
+        let tabs: Vec<_> = ElementHandle::find_by_accessible_label(&app, label)
+            .filter(|e| e.accessible_role() == Some(AccessibleRole::Tab))
+            .collect();
+        assert_eq!(tabs.len(), 1, "nav item {label}");
+    }
+}
+
+#[test]
+fn opaque_glass_without_blur() {
+    let app = app();
+    let theme = app.global::<Theme>();
+    theme.set_blur_supported(false);
+    assert_eq!(
+        theme.get_glass_fill(),
+        Brush::SolidColor(theme.get_glass_fill_opaque())
+    );
+    theme.set_blur_supported(true);
+    assert_ne!(
+        theme.get_glass_fill(),
+        Brush::SolidColor(theme.get_glass_fill_opaque())
+    );
+}
+
+/// Đếm số lần mỗi thao tác được gọi (lúc gọi, đồng bộ). Thao tác chưa giả lập thì
+/// không bao giờ xong, để kết quả không quay về event loop của test khác.
+#[derive(Default)]
+struct MockPortal {
+    logins: AtomicUsize,
+    installs: AtomicUsize,
+    refreshes: AtomicUsize,
+    last_password: Mutex<String>,
+}
+
+fn pending<T: Send + 'static>() -> OpFuture<T> {
+    Box::pin(std::future::pending())
+}
+
+impl PortalOps for MockPortal {
+    fn status(&self) -> OpFuture<PortalView> {
+        pending()
+    }
+    fn login(&self, _account_id: String, password: String) -> OpFuture<PortalView> {
+        self.logins.fetch_add(1, Ordering::SeqCst);
+        *self.last_password.lock().unwrap() = password;
+        pending()
+    }
+    fn logout(&self) -> OpFuture<PortalView> {
+        pending()
+    }
+    fn refresh(&self) -> OpFuture<PortalView> {
+        self.refreshes.fetch_add(1, Ordering::SeqCst);
+        Box::pin(std::future::ready(Err(AppErrorDto {
+            code: "PORTAL_NETWORK_UNAVAILABLE".into(),
+            message: "offline".into(),
+            retryable: true,
+            details: None,
+        })))
+    }
+    fn install(&self, _product_id: String) -> OpFuture<PortalView> {
+        self.installs.fetch_add(1, Ordering::SeqCst);
+        pending()
+    }
+    fn open(&self, _product_id: String) -> OpFuture<()> {
+        pending()
+    }
+}
+
+fn wired(app: &AppWindow) -> (tokio::runtime::Runtime, Arc<MockPortal>) {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let mock = Arc::new(MockPortal::default());
+    wire_with(app, rt.handle(), mock.clone());
+    (rt, mock)
+}
+
+#[test]
+fn apps_ignores_second_install_while_busy() {
+    let app = app();
+    let (_rt, mock) = wired(&app);
+    let portal = app.global::<Portal>();
+    portal.invoke_install("so-cai".into());
+    portal.invoke_install("so-cai".into());
+    assert_eq!(mock.installs.load(Ordering::SeqCst), 1);
+    assert!(portal.get_busy());
+}
+
+#[test]
+fn password_cleared_after_submit() {
+    let app = app();
+    let (_rt, mock) = wired(&app);
+    let portal = app.global::<Portal>();
+    app.set_page(1);
+    let field = ElementHandle::find_by_accessible_label(&app, "Mật khẩu")
+        .next()
+        .expect("password field");
+    field.set_accessible_value("bí-mật");
+    assert_eq!(portal.get_password(), "bí-mật");
+
+    portal.invoke_login("acc".into(), portal.get_password());
+
+    assert_eq!(portal.get_password(), "");
+    assert_eq!(mock.logins.load(Ordering::SeqCst), 1);
+    assert_eq!(*mock.last_password.lock().unwrap(), "bí-mật");
+}
+
+// Test duy nhất trong tệp có event loop (proxy của Slint là toàn cục theo tiến trình),
+// để kết quả async quay về qua `upgrade_in_event_loop` như khi chạy thật.
+#[test]
+fn refresh_offline_keeps_view_without_error() {
+    i_slint_backend_testing::init_integration_test_with_mock_time();
+    let app = AppWindow::new().unwrap();
+    let (_rt, mock) = wired(&app);
+    let portal = app.global::<Portal>();
+    portal.set_signed_in(true);
+    let item = ProductItem {
+        id: "so-cai".into(),
+        name: "Sổ Cái".into(),
+        primary: "open".into(),
+        ..Default::default()
+    };
+    portal.set_products(ModelRc::new(VecModel::from(vec![item.clone()])));
+
+    portal.invoke_refresh();
+    assert!(portal.get_busy());
+    run_until(&app, |app| !app.global::<Portal>().get_busy());
+
+    assert_eq!(mock.refreshes.load(Ordering::SeqCst), 1);
+    assert_eq!(portal.get_error(), SharedString::new());
+    let products: Vec<ProductItem> = portal.get_products().iter().collect();
+    assert_eq!(products, vec![item]);
+    assert!(portal.get_signed_in());
+}
+
+#[test]
+fn close_is_blocked_while_portal_busy() {
+    let app = app();
+    let path = std::env::temp_dir().join(format!("psh-close-{}.toml", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    wire_shell(&app, ThemeMode::System, path.clone());
+    let portal = app.global::<Portal>();
+    portal.set_busy(true);
+
+    app.invoke_close_window();
+
+    // Không lưu cửa sổ nghĩa là không đi tới bước thoát.
+    assert!(!path.exists());
+    assert_eq!(portal.get_error(), "Đang xử lý, hãy chờ xong rồi đóng.");
+}
+
+/// Chạy event loop của testing backend tới khi `done` đúng.
+fn run_until(app: &AppWindow, done: fn(&AppWindow) -> bool) {
+    fn poll(weak: slint::Weak<AppWindow>, done: fn(&AppWindow) -> bool) {
+        slint::invoke_from_event_loop(move || match weak.upgrade() {
+            Some(app) if !done(&app) => poll(weak, done),
+            _ => slint::quit_event_loop().unwrap(),
+        })
+        .unwrap();
+    }
+    poll(app.as_weak(), done);
+    slint::run_event_loop().unwrap();
+}
+
+fn has_label(app: &AppWindow, label: &str) -> bool {
+    ElementHandle::find_by_accessible_label(app, label)
+        .next()
+        .is_some()
+}
+
+#[test]
+fn home_hides_empty_sections() {
+    let app = app();
+    app.set_page(0);
+    assert!(!has_label(&app, "Có bản cập nhật"));
+    assert!(!has_label(&app, "Đã cài"));
+
+    let portal = app.global::<Portal>();
+    portal.set_update_count(1);
+    portal.set_products(ModelRc::new(VecModel::from(vec![ProductItem {
+        id: "so-cai".into(),
+        name: "Sổ Cái".into(),
+        primary: "update".into(),
+        ..Default::default()
+    }])));
+    assert!(has_label(&app, "Có bản cập nhật"));
+    assert!(!has_label(&app, "Đã cài"));
+}
+
+#[test]
+fn typing_on_home_switches_to_apps() {
+    let app = app();
+    app.set_page(0);
+    app.set_query("so cai".into());
+    // `changed` chạy khi Slint cập nhật timer/hoạt ảnh.
+    slint::platform::update_timers_and_animations();
+    assert_eq!(app.get_page(), 1);
+}
+
+#[test]
+fn about_page_shows_about_slint() {
+    let app = app();
+    app.set_page(2);
+    assert_eq!(
+        ElementHandle::find_by_element_type_name(&app, "AboutSlint").count(),
+        0
+    );
+    app.set_page(3);
+    assert_eq!(
+        ElementHandle::find_by_element_type_name(&app, "AboutSlint").count(),
+        1
+    );
+    assert!(has_label(&app, "#MadeWithSlint"));
+}
+
+#[test]
+fn invalid_manifest_reports_code() {
+    let app = app();
+    wire_manifest(&app, |_| {
+        panic!("invalid JSON must not reach the validator")
+    });
+    let data = app.global::<SettingsData>();
+    data.invoke_validate_manifest("{".into());
+    assert_eq!(data.get_manifest_state(), "invalid");
+    assert!(data.get_message().contains("E-PROV-003"));
+}
+
+#[test]
+fn saved_roots_stay_after_save_and_errors_keep_reason() {
+    let app = app();
+    let data = app.global::<SettingsData>();
+    let saved: Vec<SharedString> = ["C:\\A", "C:\\B", "C:\\C", "C:\\D", "C:\\E", "C:\\F"]
+        .map(SharedString::from)
+        .to_vec();
+    apply_saved_roots(&app, saved.clone(), Ok(()));
+    assert_eq!(data.get_roots().iter().collect::<Vec<_>>(), saved);
+    assert_eq!(data.get_message(), "Đã lưu.");
+
+    let reason = "Storage root phải là đường dẫn tuyệt đối.";
+    apply_saved_roots(
+        &app,
+        Vec::new(),
+        Err(AppErrorDto {
+            code: "E-STORAGE".into(),
+            message: reason.into(),
+            retryable: false,
+            details: None,
+        }),
+    );
+    assert!(data.get_message().contains(reason));
+    assert_eq!(data.get_roots().row_count(), 6);
+}

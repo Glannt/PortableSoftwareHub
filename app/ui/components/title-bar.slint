@@ -1,0 +1,191 @@
+import { Theme } from "../theme.slint";
+import { IconButton, PillButton } from "button.slint";
+import { SearchBox } from "search-box.slint";
+import { Portal } from "../pages/apps.slint";
+import { HomeData } from "../pages/home.slint";
+
+// Thanh tiêu đề tự vẽ: kéo để di chuyển, nhấp đúp để phóng to / thu về.
+export component TitleBar inherits Rectangle {
+    in property <bool> maximized;
+    in-out property <string> query;
+    callback drag-window();
+    callback toggle-maximize();
+    callback minimize();
+    callback close-window();
+    // Bấm "Đăng nhập" khi chưa đăng nhập.
+    callback sign-in();
+
+    height: 48px;
+
+    // Bắt đầu kéo khi chuột đã di chuyển, để nhấp đúp vẫn tới được double-clicked.
+    TouchArea {
+        moved => {
+            if (self.pressed) {
+                root.drag-window();
+            }
+        }
+        double-clicked => { root.toggle-maximize(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 16px;
+        spacing: 10px;
+        alignment: space-between;
+
+        HorizontalLayout {
+            spacing: 10px;
+            width: 240px;
+
+            Image {
+                source: @image-url("../icons/app.svg");
+                width: 20px;
+                accessible-role: none;
+            }
+
+            Text {
+                text: "Portable Software Hub";
+                color: Theme.text;
+                font-size: 13px;
+                vertical-alignment: center;
+            }
+        }
+
+        SearchBox {
+            y: (root.height - self.height) / 2;
+            width: 420px;
+            text <=> root.query;
+        }
+
+        HorizontalLayout {
+            alignment: end;
+            width: 240px;
+
+            IconButton {
+                icon: @image-url("../icons/refresh-cw.svg");
+                label: "Làm mới tình trạng";
+                height: 48px;
+                border-radius: 0;
+                clicked => { HomeData.refresh(); }
+            }
+
+            if Portal.signed-in: Rectangle {
+                y: (root.height - self.height) / 2;
+                width: 32px;
+                height: 32px;
+                border-radius: 16px;
+                background: Theme.accent;
+                accessible-role: button;
+                accessible-label: "Tài khoản";
+                accessible-action-default => { menu.show(); }
+
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { menu.show(); }
+                }
+
+                Text {
+                    text: Portal.account-initials;
+                    color: Theme.accent-text;
+                    font-size: 13px;
+                    font-weight: 600;
+                    accessible-role: none;
+                }
+
+                menu := PopupWindow {
+                    x: self.width * -1 + 32px;
+                    y: 40px;
+                    width: 280px;
+
+                    Rectangle {
+                        background: Theme.glass-fill-opaque;
+                        border-radius: 12px;
+                        border-width: 1px;
+                        border-color: Theme.glass-border;
+                        drop-shadow-blur: 16px;
+                        drop-shadow-color: #00000033;
+
+                        VerticalLayout {
+                            padding: 16px;
+                            spacing: 8px;
+
+                            Text {
+                                text: Portal.account;
+                                color: Theme.text;
+                                font-size: 14px;
+                                font-weight: 600;
+                                overflow: elide;
+                            }
+
+                            Text {
+                                text: "Hết hạn: \{Portal.expires != "" ? Portal.expires : "—"}";
+                                color: Theme.text-muted;
+                                font-size: 12px;
+                            }
+
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+
+                                PillButton {
+                                    text: "Làm mới";
+                                    primary: false;
+                                    enabled: !Portal.busy;
+                                    clicked => { Portal.refresh(); }
+                                }
+
+                                PillButton {
+                                    text: "Đăng xuất";
+                                    primary: false;
+                                    enabled: !Portal.busy;
+                                    clicked => { Portal.logout(); }
+                                }
+                            }
+
+                            Text {
+                                text: "Đăng xuất Hub không đăng xuất các ứng dụng đang mở.";
+                                color: Theme.text-muted;
+                                font-size: 11px;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
+            }
+
+            if !Portal.signed-in: PillButton {
+                y: (root.height - self.height) / 2;
+                text: "Đăng nhập";
+                clicked => { root.sign-in(); }
+            }
+
+            Rectangle { width: 12px; }
+
+            IconButton {
+                icon: @image-url("../icons/minus.svg");
+                label: "Thu nhỏ";
+                height: 48px;
+                border-radius: 0;
+                clicked => { root.minimize(); }
+            }
+
+            IconButton {
+                icon: root.maximized ? @image-url("../icons/copy.svg") : @image-url("../icons/square.svg");
+                icon-size: 14px;
+                label: root.maximized ? "Khôi phục" : "Phóng to";
+                height: 48px;
+                border-radius: 0;
+                clicked => { root.toggle-maximize(); }
+            }
+
+            IconButton {
+                icon: @image-url("../icons/x.svg");
+                label: "Đóng";
+                height: 48px;
+                border-radius: 0;
+                hover-background: #C42B1C;
+                hover-icon-color: #FFFFFF;
+                clicked => { root.close-window(); }
+            }
+        }
+    }
+}
