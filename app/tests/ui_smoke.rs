@@ -312,3 +312,47 @@ fn theme_tabs_have_labels_and_follow_mode() {
     assert_eq!(selected("Ice-cream"), Some(false));
     assert_eq!(selected("Charcoal"), Some(true));
 }
+
+#[test]
+fn tile_opens_detail_and_back_or_page_change_closes_it() {
+    let app = app();
+    let portal = app.global::<Portal>();
+    portal.set_signed_in(true);
+    portal.set_products(ModelRc::new(VecModel::from(vec![ProductItem {
+        id: "so-cai".into(),
+        name: "Sổ Cái".into(),
+        installed: "0.2.0".into(),
+        latest: "0.2.0".into(),
+        primary: "open".into(),
+        can_uninstall: true,
+        location: r"C:\Apps\So Cai".into(),
+        ..Default::default()
+    }])));
+    app.set_page(1);
+    let back_button = || {
+        ElementHandle::find_by_accessible_label(&app, "Tất cả ứng dụng")
+            .next()
+            .is_some()
+    };
+    assert!(!back_button());
+
+    ElementHandle::find_by_accessible_label(&app, "Sổ Cái")
+        .find(|e| e.accessible_role() == Some(AccessibleRole::Groupbox))
+        .expect("tile")
+        .invoke_accessible_default_action();
+    assert_eq!(portal.get_detail_id(), "so-cai");
+    assert!(back_button());
+    assert!(has_label(&app, r"C:\Apps\So Cai"));
+    assert!(has_label(&app, "Gỡ"));
+
+    ElementHandle::find_by_accessible_label(&app, "Tất cả ứng dụng")
+        .next()
+        .unwrap()
+        .invoke_accessible_default_action();
+    assert_eq!(portal.get_detail_id(), "");
+
+    portal.set_detail_id("so-cai".into());
+    app.set_page(2);
+    slint::platform::update_timers_and_animations();
+    assert_eq!(portal.get_detail_id(), "");
+}

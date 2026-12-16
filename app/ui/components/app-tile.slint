@@ -14,6 +14,8 @@ export struct ProductItem {
     primary: string,
     secondary-open: bool,
     can-uninstall: bool,
+    // Thư mục chứa tệp chạy đã cài; rỗng khi chưa cài.
+    location: string,
 }
 
 // Thẻ ứng dụng 200×264: ảnh app, tên, phiên bản, nút góc dưới phải, nút gỡ góc trên phải.
@@ -23,6 +25,8 @@ export component AppTile inherits Rectangle {
     callback install(string);
     callback open(string);
     callback uninstall(string);
+    // Bấm vào thẻ (ngoài các nút): mở trang chi tiết.
+    callback show-detail(string);
     // Đang hỏi xác nhận gỡ.
     property <bool> confirming;
 
@@ -34,8 +38,12 @@ export component AppTile inherits Rectangle {
     border-color: Theme.glass-border;
     accessible-role: groupbox;
     accessible-label: item.name;
+    accessible-action-default => { root.show-detail(root.item.id); }
 
-    touch := TouchArea { }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.show-detail(root.item.id); }
+    }
 
     VerticalLayout {
         padding: 16px;
