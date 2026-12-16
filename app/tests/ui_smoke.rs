@@ -59,7 +59,10 @@ fn theme_switch_fades_background() {
     theme.set_mode(2);
     frames(150);
     let mid = theme.get_bg();
-    assert!(mid != light && mid != dark, "giữa chừng phải là màu trung gian: {mid:?}");
+    assert!(
+        mid != light && mid != dark,
+        "giữa chừng phải là màu trung gian: {mid:?}"
+    );
     frames(500);
     assert_eq!(theme.get_bg(), dark);
 }
