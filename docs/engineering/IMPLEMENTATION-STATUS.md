@@ -2,11 +2,13 @@
 
 > Cập nhật: 2026-11-30. Trạng thái: **M1 + M2 + M3 hoàn thành + UX patch**, đang mở gate M4 theo yêu cầu user: **inventory tự động (registry/AppX) + pipeline preview → consent → tải/verify → silent install**. GUI M3 vẫn chờ user ký biên bản.
 
+> **Gỡ bỏ 2026-12-16 (owner):** bỏ Inventory, Scanner, Update Center và Discover, gồm cả UI lẫn logic: các view, lệnh `inventory_*`, `scanner_*`, `catalog_*`, `update_*`, `adoption_*`, `version_check*`, `provider_check_capability`, `provider_strategies`, `provider_set_web_urls`, `provider_run_cli`, `provider_cancel_cli`, cùng các module `application/{scanner,update,catalog}`, `infrastructure/scanner`, `infrastructure/provider/web.rs`, `domain/{scanning,catalog,installation,adoption,version}` và các event `scan://*`. Còn lại 3 route (Dashboard, Ứng dụng, Settings) và 16 lệnh: `system_health`, `storage_get_roots`, `storage_set_roots`, `analytics_usage_stats`, `analytics_set_tracking`, `provider_list`, `provider_get_config`, `provider_set_grant`, `provider_revoke_grants`, `provider_validate_manifest`, `portal_*` (6). Migration 0001–0008 vẫn giữ (CSDL đã áp dụng thì không được thiếu); các bảng của phần đã gỡ không còn được đọc hay ghi. Các mục bên dưới là lịch sử trước khi gỡ.
+
 ## 1. Phạm vi đã implement
 
 | Thành phần | Vị trí | Ghi chú |
 |---|---|---|
-| Desktop shell | `src/App.vue`, `src/components/`, `src/views/` | 7 route: Dashboard, Inventory, Scan, Updates, Ứng dụng (portal), Discover, Settings |
+| Desktop shell | `src/App.vue`, `src/components/`, `src/views/` | 3 route: Dashboard, Ứng dụng (portal), Settings |
 | Design system | `src/style.css`, `src/components/ui/`, `tailwind.config.js` | Dark theme, focus ring, shadcn-vue conventions |
 | State/IPC client | `src/stores/app.ts`, `src/lib/ipc.ts`, `src/lib/types.ts` | Error envelope `ok/data` / `ok/error`, Tauri scan/provider events |
 | Config | `src-tauri/src/config.rs` | `config.toml`; privacy tracking **mặc định tắt**; `ProviderConfig` (allowlist gồm `choco.exe`, file URL flag, timeout, `webUrls` do user nhập); `ScanConfig.targets` lưu danh sách thư mục quét; `load_or_init` tự bổ sung entry allowlist mới cho config.toml cũ |

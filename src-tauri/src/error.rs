@@ -31,12 +31,8 @@ pub enum AppError {
     ElevationDenied,
     #[error("executable bị chính sách bảo mật từ chối: {0}")]
     ProcessPolicy(String),
-    #[error("chưa có xác nhận người dùng")]
-    AdoptionConsent,
     #[error("capability không được provider hỗ trợ: {0}")]
     AdoptionCapability(String),
-    #[error("confidence thấp, không thể Adopt: {0}")]
-    AdoptionConfidence(String),
     #[error(transparent)]
     Portal(#[from] PortalError),
 }
@@ -58,9 +54,7 @@ impl AppError {
             Self::ProcessTimeout => "E-PROC-002",
             Self::ElevationDenied => "E-PROC-003",
             Self::ProcessPolicy(_) => "E-PROC-004",
-            Self::AdoptionConsent => "E-ADP-004",
             Self::AdoptionCapability(_) => "E-ADP-003",
-            Self::AdoptionConfidence(_) => "E-ADP-001",
             Self::Portal(e) => e.code(),
         }
     }

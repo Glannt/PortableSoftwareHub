@@ -2,7 +2,7 @@
 
 Nền tảng desktop **Windows-first, local-first** để khám phá, kiểm kê, quản lý vòng đời và cập nhật phần mềm trên máy cá nhân.
 
-> **Trạng thái repo:** đã triển khai **M1 — Foundation & Architecture**, **M2 — Inventory & Scanner** và **M3 — Provider Framework** (capability grants, 3 builtin providers, adoption consent, CLI boundary, manifest validation, version check local-only). Update/install engine là mục tiêu M4–M7. Chi tiết xem [`docs/engineering/IMPLEMENTATION-STATUS.md`](docs/engineering/IMPLEMENTATION-STATUS.md).
+> **Trạng thái repo:** đã triển khai **M1 — Foundation & Architecture**, **M2 — Inventory & Scanner** và **M3 — Provider Framework** (capability grants, 3 builtin providers, adoption consent, CLI boundary, manifest validation, version check local-only). Update/install engine là mục tiêu M4–M7. Ngày 2026-12-16 đã gỡ Inventory, Scanner, Update Center và Discover khỏi app; app còn Dashboard, Ứng dụng (portal) và Settings. Chi tiết xem [`docs/engineering/IMPLEMENTATION-STATUS.md`](docs/engineering/IMPLEMENTATION-STATUS.md).
 
 ## Ba nhiệm vụ độc lập nhưng liên kết
 

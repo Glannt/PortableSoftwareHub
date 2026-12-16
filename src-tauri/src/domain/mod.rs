@@ -1,10 +1,5 @@
-pub mod adoption;
 pub mod analytics;
-pub mod catalog;
 pub mod ids;
-pub mod installation;
 pub mod provider;
-pub mod scanning;
 pub mod time;
 pub mod update;
-pub mod version;

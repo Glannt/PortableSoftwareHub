@@ -9,7 +9,6 @@ import {
   type ProviderDescriptorDTO,
   type StorageRootsDTO,
   type TrustLevel,
-  type WebUrlMappingDTO,
 } from '@/lib/types';
 import Card from '@/components/ui/Card.vue';
 import Button from '@/components/ui/Button.vue';
@@ -28,10 +27,6 @@ const saved = ref(false);
 const grantMessage = ref('');
 const manifestText = ref('');
 const manifestState = ref<'idle' | 'valid' | 'invalid'>('idle');
-const webUrls = ref<WebUrlMappingDTO[]>([]);
-const webUrlApp = ref('');
-const webUrlValue = ref('');
-const webUrlMessage = ref('');
 
 watch(
   () => store.roots,
@@ -88,41 +83,6 @@ async function revokeAll(provider: ProviderDescriptorDTO): Promise<void> {
 
 async function save(): Promise<void> {
   saved.value = await store.saveRoots({ ...form });
-}
-
-watch(
-  () => store.providerConfig,
-  (config) => {
-    if (config) webUrls.value = config.webUrls.map((item) => ({ ...item }));
-  },
-  { immediate: true },
-);
-
-function addWebUrl(): void {
-  const appName = webUrlApp.value.trim();
-  const url = webUrlValue.value.trim();
-  if (!appName || !/^https?:\/\//i.test(url)) {
-    webUrlMessage.value = 'Cần tên app và URL bắt đầu bằng http:// hoặc https://.';
-    return;
-  }
-  webUrls.value = [
-    ...webUrls.value.filter((item) => item.appName.toLowerCase() !== appName.toLowerCase()),
-    { appName, url },
-  ];
-  webUrlApp.value = '';
-  webUrlValue.value = '';
-  webUrlMessage.value = '';
-}
-
-function removeWebUrl(appName: string): void {
-  webUrls.value = webUrls.value.filter((item) => item.appName !== appName);
-}
-
-async function saveWebUrls(): Promise<void> {
-  const ok = await store.saveWebUrls(webUrls.value);
-  webUrlMessage.value = ok
-    ? `Đã lưu ${webUrls.value.length} URL. Chỉ đọc khi bạn bấm "Kiểm tra trên web".`
-    : 'Không lưu được URL. Kiểm tra lại định dạng.';
 }
 
 async function validateManifest(): Promise<void> {
@@ -281,60 +241,6 @@ async function validateManifest(): Promise<void> {
         file:// manifest: {{ store.providerConfig?.allowFileUrlManifest ? 'bật (dev)' : 'tắt' }} ·
         timeout mặc định: {{ store.providerConfig?.defaultTimeoutMs ?? '—' }} ms
       </p>
-    </Card>
-
-    <Card>
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h3 class="font-semibold">Nguồn version do bạn cung cấp</h3>
-          <p class="mt-1 text-xs text-muted-foreground">
-            Cho app portable không có endpoint xác nhận. Hub thử JSON releases API → số version
-            trong filename URL → HTML trang web. Chỉ đọc khi bạn bấm "Kiểm tra trên web"; không tải
-            hay cài file.
-          </p>
-        </div>
-        <Button variant="outline" size="sm" :disabled="store.isLoading" @click="saveWebUrls">
-          <Save class="h-4 w-4" aria-hidden="true" /> Lưu URL
-        </Button>
-      </div>
-
-      <div class="mt-4 grid gap-2 sm:grid-cols-[1fr_2fr_auto]">
-        <label for="web-url-app" class="sr-only">Tên app</label>
-        <input
-          id="web-url-app"
-          v-model="webUrlApp"
-          type="text"
-          placeholder="Antigravity"
-          class="h-9 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:ring-2 focus-visible:ring-ring"
-        />
-        <label for="web-url-value" class="sr-only">URL trang web hoặc download</label>
-        <input
-          id="web-url-value"
-          v-model="webUrlValue"
-          type="url"
-          placeholder="https://example.com/Antigravity-1.8.2-x64.exe"
-          class="h-9 w-full rounded-md border border-input bg-background px-3 font-mono text-xs focus-visible:ring-2 focus-visible:ring-ring"
-        />
-        <Button type="button" variant="secondary" size="sm" @click="addWebUrl">Thêm</Button>
-      </div>
-
-      <ul v-if="webUrls.length > 0" class="mt-4 space-y-2">
-        <li
-          v-for="item in webUrls"
-          :key="item.appName"
-          class="flex items-center justify-between gap-3 rounded-md border border-border px-3 py-2 text-sm"
-        >
-          <span class="font-medium">{{ item.appName }}</span>
-          <span class="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground" :title="item.url">
-            {{ item.url }}
-          </span>
-          <Button type="button" variant="ghost" size="sm" @click="removeWebUrl(item.appName)">
-            Xóa
-          </Button>
-        </li>
-      </ul>
-      <p v-else class="mt-4 text-xs text-muted-foreground">Chưa có URL nào.</p>
-      <p v-if="webUrlMessage" class="mt-3 text-xs text-primary" role="status">{{ webUrlMessage }}</p>
     </Card>
 
     <Card>

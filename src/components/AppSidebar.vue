@@ -1,21 +1,14 @@
 <script setup lang="ts">
 import {
-  AppWindow,
-  Compass,
   LayoutDashboard,
   Package,
   Radar,
-  RefreshCw,
   Settings,
 } from 'lucide-vue-next';
 
 const nav = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard },
-  { to: '/inventory', label: 'Inventory', icon: AppWindow },
-  { to: '/scan', label: 'Scanner', icon: Radar },
-  { to: '/updates', label: 'Update Center', icon: RefreshCw },
   { to: '/apps', label: 'Ứng dụng', icon: Package },
-  { to: '/discover', label: 'Discover', icon: Compass },
   { to: '/settings', label: 'Settings', icon: Settings },
 ];
 </script>

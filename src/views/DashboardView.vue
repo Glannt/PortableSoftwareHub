@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { Database, Layers3, Radar, ShieldCheck } from 'lucide-vue-next';
+import { ShieldCheck } from 'lucide-vue-next';
 import { useAppStore } from '@/stores/app';
 import Card from '@/components/ui/Card.vue';
 import Badge from '@/components/ui/Badge.vue';
@@ -9,9 +9,6 @@ const store = useAppStore();
 
 const stats = computed(() => [
   { label: 'Backend', value: store.isHealthy ? 'Online' : 'Offline', hint: 'Tauri IPC + SQLx', icon: ShieldCheck },
-  { label: 'Installations', value: String(store.installationCount), hint: 'Từ inventory', icon: Layers3 },
-  { label: 'Scan sessions', value: String(store.sessions.length), hint: 'Quick · Deep · Resume', icon: Radar },
-  { label: 'Repositories', value: String(store.repositories.length), hint: 'Provider framework', icon: Database },
 ]);
 </script>
 
@@ -20,7 +17,7 @@ const stats = computed(() => [
     <div>
       <h2 class="text-2xl font-semibold tracking-tight">Tổng quan hệ thống</h2>
       <p class="mt-1 text-sm text-muted-foreground">
-        M2 Inventory & Scanner: multi-stage scan, confidence, reconciliation, checkpoint.
+        Đăng nhập, cài và mở ứng dụng của bạn ở mục Ứng dụng.
       </p>
     </div>
 
@@ -75,7 +72,7 @@ const stats = computed(() => [
           <Badge variant="warning">MVP chưa đóng</Badge>
         </div>
         <p class="text-sm text-muted-foreground">
-          15 tiêu chí nghiệm thu MVP. Scanner đã có mặt; provider và update engine được triển khai ở M3–M7.
+          15 tiêu chí nghiệm thu MVP.
         </p>
         <div class="mt-4 h-2 w-full overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuenow="0" aria-valuemin="0" aria-valuemax="15">
           <div class="h-full w-0 bg-primary" />

@@ -43,19 +43,7 @@ async function revealWindow(): Promise<void> {
 onMounted(() => {
   void (async () => {
     await revealWindow();
-    // Đăng ký listener trước khi scan tự động chạy để không mất event completed.
-    await store.initScanEvents();
     await store.refresh();
-
-    // Inventory mặc định: registry HKLM/HKCU (+ WOW6432Node) và AppX/MSIX.
-    // Picker thư mục chỉ dùng để nhận diện app portable (tab Scanner).
-    if (
-      inTauri() &&
-      store.scanConfig?.quickOnStartup !== false &&
-      !store.sessions.some((session) => session.mode === 'quick' && session.status === 'running')
-    ) {
-      await store.startScan({ mode: 'quick', targets: [] });
-    }
   })();
 });
 </script>

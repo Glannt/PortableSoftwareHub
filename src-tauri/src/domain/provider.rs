@@ -208,17 +208,6 @@ pub struct CapabilityCheckDto {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ProviderStrategyDto {
-    pub provider_id: String,
-    pub provider_name: String,
-    pub capability: ProviderCapability,
-    pub score: i64,
-    pub reason: String,
-    pub requires_elevation: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct BuiltinProvider {
     pub id: String,
     pub code: String,
