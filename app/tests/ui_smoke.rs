@@ -329,6 +329,8 @@ fn tile_opens_detail_and_back_or_page_change_closes_it() {
         ..Default::default()
     }])));
     app.set_page(1);
+    // Cho `changed page` chạy trước khi mở chi tiết.
+    slint::platform::update_timers_and_animations();
     let back_button = || {
         ElementHandle::find_by_accessible_label(&app, "Tất cả ứng dụng")
             .next()
@@ -342,6 +344,23 @@ fn tile_opens_detail_and_back_or_page_change_closes_it() {
         .invoke_accessible_default_action();
     assert_eq!(portal.get_detail_id(), "so-cai");
     assert!(back_button());
+    // Trượt từ phải sang trái: lúc đầu lệch 48px, xong hiệu ứng thì về chỗ.
+    let back_x = || {
+        ElementHandle::find_by_accessible_label(&app, "Tất cả ứng dụng")
+            .next()
+            .unwrap()
+            .absolute_position()
+            .x
+    };
+    let start = back_x();
+    // Một bước để timer bật hiệu ứng, một bước để hiệu ứng chạy xong.
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(20));
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(300));
+    assert!(
+        (start - back_x() - 48.0).abs() < 0.5,
+        "{start} -> {}",
+        back_x()
+    );
     assert!(has_label(&app, r"C:\Apps\So Cai"));
     assert!(has_label(&app, "Gỡ"));
 
@@ -355,4 +374,35 @@ fn tile_opens_detail_and_back_or_page_change_closes_it() {
     app.set_page(2);
     slint::platform::update_timers_and_animations();
     assert_eq!(portal.get_detail_id(), "");
+}
+
+#[test]
+fn tile_buttons_sit_on_the_thumbnail_bottom_line() {
+    let app = app();
+    let portal = app.global::<Portal>();
+    portal.set_signed_in(true);
+    portal.set_products(ModelRc::new(VecModel::from(vec![ProductItem {
+        id: "so-cai".into(),
+        name: "Sổ Cái".into(),
+        primary: "update".into(),
+        secondary_open: true,
+        ..Default::default()
+    }])));
+    app.set_page(1);
+    let tile = ElementHandle::find_by_accessible_label(&app, "Sổ Cái")
+        .find(|e| e.accessible_role() == Some(AccessibleRole::Groupbox))
+        .expect("tile");
+    // Padding 16 + thumbnail 96.
+    let thumbnail_bottom = tile.absolute_position().y + 16.0 + 96.0;
+    for label in ["Mở", "Cập nhật lên "] {
+        let button = ElementHandle::find_by_accessible_label(&app, label)
+            .next()
+            .unwrap_or_else(|| panic!("no button {label}"));
+        let bottom = button.absolute_position().y + button.size().height;
+        assert!(
+            (bottom - thumbnail_bottom).abs() < 0.5,
+            "{label}: {bottom} vs {thumbnail_bottom}"
+        );
+    }
+    assert_eq!(tile.size().height, 200.0);
 }

@@ -9,7 +9,8 @@ export component Toast inherits Rectangle {
     callback dismissed();
     property <bool> shown;
 
-    init => { self.shown = true; }
+    // Bật sau khung đầu: gán trong `init` thì giá trị đầu không bao giờ được vẽ, không có hiệu ứng.
+    Timer { interval: 16ms; running: !root.shown; triggered => { root.shown = true; } }
 
     width: Math.min(480px, self.preferred-width);
     border-radius: 10px;
