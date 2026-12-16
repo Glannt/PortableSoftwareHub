@@ -119,12 +119,12 @@ export component AppsPage inherits VerticalLayout {
 
         grid := Rectangle {
             property <length> gap: 12px;
-            property <int> cols: Math.max(1, Math.floor((self.width + self.gap) / (200px + self.gap)));
-            min-height: Math.ceil(Portal.products.length / self.cols) * (264px + self.gap);
+            property <int> cols: Math.max(1, Math.floor((self.width + self.gap) / (240px + self.gap)));
+            min-height: Math.ceil(Portal.products.length / self.cols) * (200px + self.gap);
 
             for item[i] in Portal.products: AppTile {
-                x: Math.mod(i, grid.cols) * (200px + grid.gap);
-                y: Math.floor(i / grid.cols) * (264px + grid.gap);
+                x: Math.mod(i, grid.cols) * (240px + grid.gap);
+                y: Math.floor(i / grid.cols) * (200px + grid.gap);
                 item: item;
                 busy: Portal.busy;
                 install(id) => { Portal.install(id); }
