@@ -1,6 +1,6 @@
 ## Mô tả
 
-<!-- Tóm tắt thay đổi và lý do. Giữ tiếng Việt, thuật ngữ kỹ thuậtEnglish. -->
+<!-- Tóm tắt thay đổi và lý do. Giữ tiếng Việt, thuật ngữ kỹ thuật English. -->
 
 ## Loại thay đổi
 
@@ -13,8 +13,7 @@
 
 - [ ] Branch name đúng `docs/engineering/GIT-BRANCHING.md`
 - [ ] Commit message đúng Conventional Commits
-- [ ] `npm run typecheck` / `npm test` / `npm run build` xanh
-- [ ] `cargo fmt --check` / `cargo clippy -D warnings` / `cargo test` xanh
+- [ ] Trong `app/`: `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked` xanh
 - [ ] Docs/API/ADR liên quan đã cập nhật cùng PR
 - [ ] Không thêm chạy lệnh tuỳ ý từ manifest; side-effect có consent + grant + audit
 - [ ] Không thu thập/gửi dữ liệu người dùng mặc định

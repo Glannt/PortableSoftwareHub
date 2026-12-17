@@ -10,5 +10,7 @@
 | [0006](0006-multi-stage-scanning.md) | Multi-stage scan + confidence + reconciliation | Accepted |
 | [0007](0007-cli-execution-boundary.md) | CLI execution: allowlist, args array, timeout, audit | Accepted |
 | [0008](0008-installation-identity.md) | Installation identity là application + normalized path | Accepted |
+| [0010](0010-portal-worker-https.md) | PSH gọi HTTPS tới Worker cấp phép và tải tài liệu ký | Accepted |
+| [0011](0011-slint-ui.md) | Chuyển giao diện từ Tauri + Vue sang Slint | Proposed |
 
 Quy ước: mỗi ADR ghi Context → Decision → Consequences → Alternatives. ADR mới chỉ được tạo khi quyết định khó đảo ngược; thông số cấu hình (O01–O10) không cần ADR.

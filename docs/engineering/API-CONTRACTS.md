@@ -1,5 +1,8 @@
 # API Contracts (Tauri IPC)
 
+
+> **Gỡ bỏ 2026-12-16 (owner):** bỏ Inventory, Scanner, Update Center và Discover, gồm cả UI lẫn logic: các view, lệnh `inventory_*`, `scanner_*`, `catalog_*`, `update_*`, `adoption_*`, `version_check*`, `provider_check_capability`, `provider_strategies`, `provider_set_web_urls`, `provider_run_cli`, `provider_cancel_cli`, cùng các module `application/{scanner,update,catalog}`, `infrastructure/scanner`, `infrastructure/provider/web.rs`, `domain/{scanning,catalog,installation,adoption,version}` và các event `scan://*`. Còn lại 3 route (Dashboard, Ứng dụng, Settings) và 16 lệnh: `system_health`, `storage_get_roots`, `storage_set_roots`, `analytics_usage_stats`, `analytics_set_tracking`, `provider_list`, `provider_get_config`, `provider_set_grant`, `provider_revoke_grants`, `provider_validate_manifest`, `portal_*` (6). Migration 0001–0008 vẫn giữ (CSDL đã áp dụng thì không được thiếu); các bảng của phần đã gỡ không còn được đọc hay ghi. Các lệnh đã gỡ ở bảng bên dưới không còn tồn tại.
+
 ## 1. Envelope
 
 ```ts
@@ -65,7 +68,21 @@ Implementation dùng **snake_case** cho Tauri command name. Tên dotted trong de
 | `update_execute` | `request: UpdateExecuteRequest` | `UpdateJob` | Lifecycle |
 | `update_cancel` | `jobId: string` | `UpdateJob` | Lifecycle |
 
-`update_preview` **không gọi network và không thực thi**: chỉ trả argv cố định (`commandPreview`) và `blockers`. `update_prepare` bắt `consent=true` trong request; tải xuống staging + verify SHA-256/Authenticode. `update_execute` bắt `consent=true` lần hai, kiểm tra lại provider grant và adoption record active, rồi mới chạy installer. `provider_run_cli` (IPC công khai) từ chối `msiexec.exe`/`powershell.exe` — installer chỉ đi qua pipeline có consent.
+`update_preview` **không gọi network và không thực thi**: chỉ trả argv cố định (`commandPreview`) và `blockers`. `update_prepare` bắt `consent=true` trong request; tải xuống staging + verify SHA-256/Authenticode. `update_execute` bắt `consent=true` lần hai, kiểm tra lại provider grant và adoption record active, rồi mới chạy installer; `operation_id` được đăng ký vào `cli_flags`. `update_cancel` huỷ `queued/staging/verifying` hoặc bật cancel flag của installer đang `applying`. `provider_run_cli` (IPC công khai) từ chối `msiexec.exe`/`powershell.exe` — installer chỉ đi qua pipeline có consent.
+
+### 2.1b Portal (CR-020, ADR-0010)
+
+| Command | Input | Output | Context |
+|---|---|---|---|
+| `portal_status` | — | `PortalView` | Portal |
+| `portal_login` | `accountId: string, password: string` | `PortalView` | Portal |
+| `portal_logout` | — | `PortalView` | Portal |
+| `portal_refresh` | — | `PortalView` | Portal |
+| `portal_install` | `productId: string` | `PortalView` | Portal |
+| `portal_open` | `productId: string` | — | Portal |
+| `portal_uninstall` | `productId: string` | `PortalView` | Portal |
+
+`PortalView = { accountId?, displayName?, expiresAt?, products: ProductView[] }`; `ProductView = { id, displayName, installedVersion?, latestVersion?, canInstall, canUpdate, canOpen, canUninstall, iconPath? }`. `portal_login`/`portal_refresh` gọi mạng tới URL Worker cố định rồi ghi vé vào hộp thư app đã cài; `portal_logout` chỉ xóa phiên PSH (không xóa vé đã giao). `portal_install` cài mới hoặc cập nhật: tải manifest (URL trong danh mục ký, kiểm khóa phát hành), tài sản đầu tiên tên `*-setup.exe`, SHA-256 phải khớp trước khi ghi đĩa, Authenticode `NOTSIGNED` được (tài sản cổng) nhưng chữ ký hỏng thì chặn, chạy `<tệp> /S` qua `run_cli`, rồi khóa `HKCU\…\Uninstall\<displayName>` phải có `DisplayVersion` = bản manifest; xong thì giao vé cho sản phẩm đó. `portal_open` chạy `DisplayIcon` của khóa đó, không đối số, không cần phiên. Khóa Uninstall được tìm theo tên trùng khớp, nếu không có thì theo tên khóa hoặc `DisplayName` giống khi bỏ dấu, không phân biệt hoa thường (bộ cài ghi `So Cai` cho `Sổ Cái`). `portal_uninstall` chạy `<UninstallString> /S` qua `run_cli`, không cần phiên, xong khi khóa Uninstall mất (chờ tối đa 60 giây), ghi audit `portal.uninstall`. `canUninstall` khi tệp bộ gỡ tồn tại; `iconPath` là `DisplayIcon` khi tệp tồn tại, UI lấy icon của tệp đó làm ảnh thẻ. `latestVersion` chỉ có sau đăng nhập/làm mới (giữ trong bộ nhớ); `canInstall`/`canUpdate` cần vé có permission sản phẩm và manifest có bộ cài; `canUpdate` khi chuỗi phiên bản khác (không suy luận mới/cũ). Lỗi trả mã `PORTAL_*` (xem ERROR-CATALOG §8).
 
 ### 2.2 Còn lại (M4–M7, chưa đăng ký command)
 

@@ -1,0 +1,93 @@
+import { Theme } from "../theme.slint";
+import { PillButton } from "../components/button.slint";
+import { Section } from "../components/section.slint";
+import { AppTile, ProductItem } from "../components/app-tile.slint";
+import { AppDetail } from "../components/app-detail.slint";
+
+export { ProductItem }
+
+// Trạng thái portal; Rust (ui_bridge/apps.rs) đặt các property và xử lý callback.
+export global Portal {
+    in property <bool> signed-in;
+    // Lúc khởi động, khi đang đọc phiên và đồng bộ lần đầu: hiện trang Sync thay vì đăng nhập.
+    in property <bool> loading;
+    // Quyền quản trị trong vé (CR-039).
+    in property <bool> is-owner;
+    in property <bool> can-manage-accounts;
+    in property <bool> can-manage-products;
+    in property <string> account;
+    in property <string> account-initials;
+    in property <string> expires;
+    // Đã lọc theo ô tìm kiếm.
+    in property <[ProductItem]> products;
+    // Số thẻ "update" / "open" trong `products`, để Trang chủ ẩn section rỗng.
+    in property <int> update-count;
+    in property <int> open-count;
+    // Hiện bằng toast ở app.slint; toast tự xóa sau 5 giây.
+    in-out property <string> error;
+    // Id sản phẩm đang xem chi tiết; rỗng thì hiện lưới.
+    in-out property <string> detail-id;
+    in property <bool> busy;
+    // Nối hai chiều với ô mật khẩu; Rust xóa ngay khi gửi.
+    in-out property <string> password;
+    // Mật khẩu mới khi kích hoạt bằng key; Rust xóa ngay khi gửi.
+    in-out property <string> new-password;
+    callback login(string, string);
+    // Tài khoản, key kích hoạt, mật khẩu mới.
+    callback activate(string, string, string);
+    callback install(string);
+    callback uninstall(string);
+    callback open(string);
+    callback refresh();
+    callback logout();
+    // Ô tìm kiếm đổi chữ.
+    callback search(string);
+}
+
+export component AppsPage inherits VerticalLayout {
+    // Chữ trong ô tìm kiếm, để chọn câu khi danh sách rỗng.
+    in property <string> query;
+    spacing: 16px;
+    alignment: start;
+
+    // Chi tiết lấy từ `products` theo id, nên tự cập nhật sau Cài / Cập nhật / Gỡ.
+    if Portal.detail-id != "": VerticalLayout {
+        for item in Portal.products: VerticalLayout {
+            if item.id == Portal.detail-id: AppDetail {
+                item: item;
+                busy: Portal.busy;
+                back => { Portal.detail-id = ""; }
+                install(id) => { Portal.install(id); }
+                uninstall(id) => { Portal.uninstall(id); }
+                open(id) => { Portal.open(id); }
+            }
+        }
+    }
+
+    if Portal.detail-id == "": Section {
+        title: "Ứng dụng của bạn";
+
+        if Portal.products.length == 0: Text {
+            text: root.query != "" ? "Không có ứng dụng nào khớp với tìm kiếm." : "Chưa có ứng dụng nào cho tài khoản này.";
+            color: Theme.text-muted;
+            font-size: 13px;
+        }
+
+        grid := Rectangle {
+            property <length> gap: 12px;
+            property <int> cols: Math.max(1, Math.floor((self.width + self.gap) / (240px + self.gap)));
+            min-height: Math.ceil(Portal.products.length / self.cols) * (200px + self.gap);
+
+            for item[i] in Portal.products: AppTile {
+                x: Math.mod(i, grid.cols) * (240px + grid.gap);
+                y: Math.floor(i / grid.cols) * (200px + grid.gap);
+                item: item;
+                busy: Portal.busy;
+                install(id) => { Portal.install(id); }
+                uninstall(id) => { Portal.uninstall(id); }
+                open(id) => { Portal.open(id); }
+                show-detail(id) => { Portal.detail-id = id; }
+            }
+        }
+    }
+}

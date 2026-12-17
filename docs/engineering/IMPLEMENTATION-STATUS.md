@@ -1,27 +1,29 @@
 # Implementation Status — M1 Foundation, M2 Inventory & Scanner, M3 Provider Framework
 
-> Cập nhật: 2026-11-30. Trạng thái: **M1 + M2 + M3 hoàn thành + UX patch**, đang mở gate M4 theo yêu cầu user: **inventory tự động (registry/AppX) + pipeline preview → consent → tải/verify → silent install**. GUI M3 vẫn chờ user ký biên bản.
+> Cập nhật: 2026-12-16 (xem mục 6c: giao diện đã chuyển sang Slint). Gốc: 2026-11-30. Trạng thái: **M1 + M2 + M3 hoàn thành + UX patch**, đang mở gate M4 theo yêu cầu user: **inventory tự động (registry/AppX) + pipeline preview → consent → tải/verify → silent install**. GUI M3 vẫn chờ user ký biên bản.
+
+> **Gỡ bỏ 2026-12-16 (owner):** bỏ Inventory, Scanner, Update Center và Discover, gồm cả UI lẫn logic: các view, lệnh `inventory_*`, `scanner_*`, `catalog_*`, `update_*`, `adoption_*`, `version_check*`, `provider_check_capability`, `provider_strategies`, `provider_set_web_urls`, `provider_run_cli`, `provider_cancel_cli`, cùng các module `application/{scanner,update,catalog}`, `infrastructure/scanner`, `infrastructure/provider/web.rs`, `domain/{scanning,catalog,installation,adoption,version}` và các event `scan://*`. Còn lại 3 route (Dashboard, Ứng dụng, Settings) và 16 lệnh: `system_health`, `storage_get_roots`, `storage_set_roots`, `analytics_usage_stats`, `analytics_set_tracking`, `provider_list`, `provider_get_config`, `provider_set_grant`, `provider_revoke_grants`, `provider_validate_manifest`, `portal_*` (6). Migration 0001–0008 vẫn giữ (CSDL đã áp dụng thì không được thiếu); các bảng của phần đã gỡ không còn được đọc hay ghi. Các mục bên dưới là lịch sử trước khi gỡ.
 
 ## 1. Phạm vi đã implement
 
 | Thành phần | Vị trí | Ghi chú |
 |---|---|---|
-| Desktop shell | `src/App.vue`, `src/components/`, `src/views/` | 6 route: Dashboard, Inventory, Scan, Updates, Discover, Settings |
-| Design system | `src/style.css`, `src/components/ui/`, `tailwind.config.js` | Dark theme, focus ring, shadcn-vue conventions |
+| Desktop shell | `app/ui/app.slint`, `app/ui/components/`, `app/ui/pages/` | Slint (trước đây Vue; xem mục 6c) |
+| Design system | `app/ui/theme.slint` | Slint (trước đây Tailwind/shadcn-vue; xem mục 6c) |
 | State/IPC client | `src/stores/app.ts`, `src/lib/ipc.ts`, `src/lib/types.ts` | Error envelope `ok/data` / `ok/error`, Tauri scan/provider events |
-| Config | `src-tauri/src/config.rs` | `config.toml`; privacy tracking **mặc định tắt**; `ProviderConfig` (allowlist gồm `choco.exe`, file URL flag, timeout, `webUrls` do user nhập); `ScanConfig.targets` lưu danh sách thư mục quét; `load_or_init` tự bổ sung entry allowlist mới cho config.toml cũ |
-| Database | `src-tauri/migrations/0001…0008_*.sql` | 8 migrations; `provider_capability_grants`, audit append-only, `0008` bổ sung field consent/hash/command cho `update_jobs` |
-| DB init | `src-tauri/src/infrastructure/database/mod.rs` | SQLx pool, WAL, FK on, busy timeout 5s; assert 8 migrations |
-| Logging | `src-tauri/src/infrastructure/logging.rs` | tracing + daily rolling file trong `StorageRoots.logs` |
-| Domain contracts | `src-tauri/src/domain/` | Analytics, catalog, installation, provider, adoption, scanning, update, version |
+| Config | `app/src/config.rs` | `config.toml`; privacy tracking **mặc định tắt**; `ProviderConfig` (allowlist gồm `choco.exe`, file URL flag, timeout, `webUrls` do user nhập); `ScanConfig.targets` lưu danh sách thư mục quét; `load_or_init` tự bổ sung entry allowlist mới cho config.toml cũ |
+| Database | `app/migrations/0001…0008_*.sql` | 8 migrations; `provider_capability_grants`, audit append-only, `0008` bổ sung field consent/hash/command cho `update_jobs` |
+| DB init | `app/src/infrastructure/database/mod.rs` | SQLx pool, WAL, FK on, busy timeout 5s; assert 8 migrations |
+| Logging | `app/src/infrastructure/logging.rs` | tracing + daily rolling file trong `StorageRoots.logs` |
+| Domain contracts | `app/src/domain/` | Analytics, catalog, installation, provider, adoption, scanning, update, version |
 | Scanner | `domain/scanning.rs`, `infrastructure/scanner/`, `application/scanner.rs` | Multi-stage scan, PE/registry/AppX/WinGet/Scoop adapter, dedup/confidence, checkpoint/resume |
 | Provider domain | `domain/provider.rs`, `domain/adoption.rs` | 9 capability, trust policy, DTO grant/strategy/adoption/version |
 | Provider infra | `infrastructure/provider/{builtin,manifest,process}.rs` | 3 builtin provider, manifest validator, CLI boundary |
 | Provider service | `application/provider.rs` | Seed, grant, strategy ranking, adoption preview/adopt/revoke/list, version check local-only, process audit |
-| IPC commands | `src-tauri/src/commands/mod.rs`, `src-tauri/src/lib.rs` | 41 command snake_case (16 M1/M2 + 14 M3 + 4 UX patch + 2 web lookup + 5 M4 inventory/pipeline) |
-| Error model | `src-tauri/src/error.rs` | `E-PROV-*`, `E-PROC-*`, `E-ADP-*`; `AppErrorDto` có `details?` |
-| Identity | `src-tauri/src/domain/ids.rs`, `time.rs` | `new_id()`, millis → ISO UTC |
-| CI | `.github/workflows/ci.yml` | cargo fmt/clippy/test + npm typecheck/test/build; build-release on tag |
+| IPC commands | `src-tauri/src/commands/mod.rs`, `src-tauri/src/lib.rs` (Lịch sử; nay `app/src/services.rs`, xem mục 6c) | 41 command snake_case (16 M1/M2 + 14 M3 + 4 UX patch + 2 web lookup + 5 M4 inventory/pipeline) |
+| Error model | `app/src/error.rs` | `E-PROV-*`, `E-PROC-*`, `E-ADP-*`; `AppErrorDto` có `details?` |
+| Identity | `app/src/domain/ids.rs`, `time.rs` | `new_id()`, millis → ISO UTC |
+| CI | `.github/workflows/ci.yml` | cargo fmt/clippy/test --locked trong `app/` |
 
 ## 2. Tauri commands
 
@@ -32,6 +34,7 @@ Bảng đầy đủ xem [`API-CONTRACTS.md`](API-CONTRACTS.md) §2.1. Tóm tắt
 - **UX patch (4):** `scanner_get_targets`, `scanner_set_targets`, `scanner_suggest_mapping`, `catalog_storage_profile`.
 - **Web lookup (2):** `provider_set_web_urls`, `version_check_web`.
 - **M4 inventory + pipeline (5):** `scanner_get_scan_config`, `update_preview`, `update_prepare`, `update_execute`, `update_cancel`.
+- **Portal CR-020 (6):** `portal_status`, `portal_login`, `portal_logout`, `portal_refresh`, `portal_install`, `portal_open` (ADR-0010).
 
 Events đã emit: `scan://progress`, `scan://completed`, `scan://cancelled`, `scan://failed`, `provider://error`.
 
@@ -58,9 +61,11 @@ Events đã emit: `scan://progress`, `scan://completed`, `scan://cancelled`, `sc
 - **Manifest validator:** reject `schemaVersion != 1`, URL không HTTPS, field `shell/cmd/script/commandLine`, placeholder lạ, `strategy.kind/op` không hợp lệ, checksum không phải sha256 hex 64, absolute path ngoài allowlist. Validate trước khi lưu; không apply một phần.
 - **Adoption:** preview hiển thị provider/package/updater/instances/userDataPaths/capability/warnings. `consent: false` bị chặn cả UI lẫn backend và vẫn audit `adoption.consent.denied`. Confidence `low` → `E-ADP-001`; capability không khả dụng → `E-ADP-003`. Revoke chuyển `managed → unmanaged`, giữ nguyên installation/application.
 - **Version check:** hai chế độ tách bạch. `version_check` chỉ đọc release cache local (`latestSource: "local"`). `version_check_web` (user duyệt mở gate M4 riêng cho tính năng này) thứ tự ưu tiên: (1) URL do user nhập trong Settings (`provider_set_web_urls`, chỉ http/https), (2) endpoint xác nhận: VS Code → GitHub Releases, IntelliJ/PyCharm/WebStorm → JetBrains releases API, (3) CLI package manager read-only: `winget show` / `choco list` / `scoop info` với args do Rust dựng cố định, có audit/timeout/cancel, không elevation. Kết quả lưu vào `releases`, trả `latestSource: "web"` kèm `reason` nêu rõ nhãn nguồn cụ thể (`GitHub releases API`, `JSON releases API`, `Filename trong URL download`, `HTML page`, `WinGet CLI (winget show)`, …) và URL/package id. Parser URL thử JSON releases API → số version trong filename URL → HTML; bỏ arch (`x64`) và date (`2026-11-30`). Không có nguồn thì trả `unknown` thay vì đoán (Antigravity không có repo mặc định). Read-only, không tự tải/cài/cập nhật. Trả rõ `unknown`, `manual`, `unsupported`, `up_to_date`, `update_available` kèm reason.
-- **Scanner gom app:** mỗi thư mục app chỉ giữ 1 EXE chính (ưu tiên PE product name trùng tên folder, rồi tên file trùng folder, rồi kích thước); loại EXE phụ `uninstall/unins/updater/update/helper/crash/repair/cleanup/elevate`. Finding PE lưu `install_path` = thư mục app, `executable_path` = EXE chính, kèm `category` suy từ token path (`IDEs`/`Tools`/`Browsers`) rồi đến catalog/name (`ide`/`browser`/`tool`/`unknown`). Quét lại bản cũ (install_path trỏ EXE) cập nhật tại chỗ theo `executable_path`, không trùng dòng. `app_folder`/`category` được trả qua `installation_list`/`installation_get`.
+- **Scanner gom app:** mỗi thư mục app chỉ giữ 1 EXE chính (ưu tiên PE product name trùng tên folder, rồi tên file trùng folder, rồi kích thước); loại EXE phụ `uninstall/unins/updater/update/helper/crash/repair/cleanup/elevate/server/tunnel/clink/copilot/odoo/cef/shim/uac/service/daemon/remote/loader` và EXE trong thư mục internal (`bin/`, `jbr/`, `resources/`, `extensions/`, `extras/`, `data/`, `_/`, …). Finding PE lưu `install_path` = thư mục app, `executable_path` = EXE chính, kèm `category` suy từ token path (`IDEs`/`Tools`/`Browsers`) rồi đến catalog/name (`ide`/`browser`/`tool`/`unknown`). Quét lại bản cũ (install_path trỏ EXE) cập nhật tại chỗ theo `executable_path`, không trùng dòng. `app_folder`/`category` được trả qua `installation_list`/`installation_get`.
+- **Inventory authoritative:** finding `registry`/`appx`/`winget`/`scoop`/`known_dir` có identity + path rõ → `Linked`/High ngay (không cần đủ 5 signal PE), tạo installation `discovered` — **không phải Adopt**. `start_menu`/`pe_file` vẫn theo band scoring. `version_confidence` riêng, `unknown` khi thiếu version (`high` nếu có metadata registry/AppX, `medium` nếu từ PE). AppX không có `InstallLocation` dùng identity path `<provider>://<packageId>`. Dedup identity high gồm cả normalized path (INV-01). Quick scan lặp lại không tạo duplicate.
+- **Lọc nhiễu quick scan:** bỏ registry entry `SystemComponent=1` và component MSI chỉ có `MsiExec.exe /X{GUID}` mà không có `InstallLocation` (hàng trăm runtime .NET/ASP.NET/Maui…). `known_dir` chỉ nhận folder có EXE ngay bên trong (loại vendor folder như `C:\Program Files\AMD`); folder dưới `AppData\Local\Programs` là `portable`, còn Program Files là `installer`. Shortcut Start Menu trùng tên app đã Linked hoặc trùng tên shortcut khác bị suppressed; shortcut OS (`Accessories`, `System Tools`, `Accessibility`, `Administrative Tools`, `Windows PowerShell`) và help/uninstall/manual bị bỏ ngay từ source. Kết quả quick scan thực tế: 737 → 230 findings (186 application / 207 installation).
 - **UI:** Discover hiển thị capability chips + trạng thái grant (4 provider); Settings có grant toggle theo từng capability, allowlist CLI, manifest validator, và form quản lý URL version do user cung cấp; Inventory có wizard Adopt với checkbox capability + consent riêng, Revoke, bảng kèm cột Folder app + nhóm, và kết quả version check với nguồn cụ thể.
-- **Pipeline M4 (gated):** `update_preview` chỉ đọc release cache + URL do user nhập, trả `commandPreview` (argv cố định do Rust dựng) và `blockers`, **không network/không thực thi**. `update_prepare` bắt `consent=true`, tải installer (tối đa 512 MiB, timeout 120s) vào `Downloads/staging/<jobId>`, so SHA-256 rồi hỏi `Get-AuthenticodeSignature` qua CLI boundary (allowlist + audit + cancel); sai hash/chữ ký → `failed`, xoá staging. `update_execute` hỏi lại consent, kiểm tra lại provider grant **và** adoption record active có capability `update`, CAS `verifying → applying`, chạy silent argv cố định (`msiexec /i … /qn /norestart`, `/VERYSILENT /NORESTART /SP-`, `/S`), không elevation, ghi audit. `provider_run_cli` (IPC công khai) từ chối `msiexec.exe`/`powershell.exe` để không bypass pipeline. `UpdateView.vue` hiện dry-run + 2 checkbox consent riêng + huỷ job. Chưa có backup/rollback/portable atomic swap/PM-driven install (xem §6).
+- **Pipeline M4 (gated):** `update_preview` chỉ đọc release cache + URL do user nhập, trả `commandPreview` (argv cố định do Rust dựng) và `blockers`, **không network/không thực thi**. `update_prepare` bắt `consent=true`, tải installer (tối đa 512 MiB, timeout 120s) vào `Downloads/staging/<jobId>`, so SHA-256 rồi hỏi `Get-AuthenticodeSignature` qua CLI boundary (allowlist + audit + cancel); sai hash/chữ ký → `failed`, xoá staging. `update_execute` hỏi lại consent, kiểm tra lại provider grant **và** adoption record active có capability `update`, CAS `verifying → applying`, chạy silent argv cố định (`msiexec /i … /qn /norestart`, `/VERYSILENT /NORESTART /SP-`, `/S`), không elevation, ghi audit. `operation_id` của job được đăng ký đồng thời vào `cli_flags`, `update_cancel` bật cancel flag theo `jobId` để kill installer đang `applying` (ghi `cancelled`, không ghi `failed`). `provider_run_cli` (IPC công khai) từ chối `msiexec.exe`/`powershell.exe` để không bypass pipeline. `UpdateView.vue` tự chạy preview chỉ đọc khi chọn app/installer, hiện dry-run + 2 checkbox consent riêng + huỷ job kể cả lúc `applying`. Chưa có backup/rollback/portable atomic swap/PM-driven install (xem §6).
 
 ## 5. Kết quả verification
 
@@ -68,7 +73,7 @@ Events đã emit: `scan://progress`, `scan://completed`, `scan://cancelled`, `sc
 |---|---|
 | `cargo fmt --manifest-path src-tauri/Cargo.toml --check` | pass |
 | `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings` | pass |
-| `cargo test --manifest-path src-tauri/Cargo.toml --all-targets` | 77 passed, 0 failed |
+| `cargo test --manifest-path src-tauri/Cargo.toml --all-targets` | 87 passed, 0 failed |
 | `npm run typecheck` | pass |
 | `npm test` | 34 passed (IPC + provider store + UX patch + window/display + version/web + suggestion + URL config + auto inventory config + gated pipeline store) |
 | `npm run build` | pass (`dist/`) |
@@ -88,10 +93,36 @@ Events đã emit: `scan://progress`, `scan://completed`, `scan://cancelled`, `sc
 - Đã có adapter web read-only cho latest version (GitHub/JetBrains) và download/verify/silent install có xác nhận cho installer MSI/Inno/NSIS. Chưa có catalog search, PM-driven install, hay auto-update nền (cố ý không làm).
 - Chưa có backup/restore, rollback engine, portable `current` atomic swap; `update_jobs` có state đầy đủ nhưng pipeline M4 mới đi `queued → verifying → applying → completed/failed/cancelled` (bỏ qua `backup/validating/rolled_back`). Không hứa rollback cho installer tùy ý.
 - Chưa có import/export profile, ArtCraft, DBX, usage tracking ghi dữ liệu (M6).
-- Icon là placeholder do `tools/generate_icons.mjs` tạo; thay bằng brand asset trước release.
+- Icon launcher: brand asset `app/ui/icons/app.svg` (cửa sổ, taskbar); `app/icons/*` tạo bằng `npx tauri icon app/ui/icons/app.svg`, `icon.ico` nhúng vào exe qua `build.rs` (winresource).
 - Chưa có portable build riêng (M7); hiện chỉ có installer MSI + NSIS.
 - Dev dependencies có advisory từ chain `vitest`/`vite`; prod deps sạch. Review trước M7.
 - Performance baseline là giả thuyết, chưa đo thực tế (M7).
+
+## 6b. Portal first-party (CR-020: PSH-100, PSH-101) — `IN_REVIEW`
+
+> Cập nhật 2026-12-15, nhánh `feature/portal-first-party` (PR #1). ADR-0010 Accepted.
+
+- Migration `0010_portal.sql`: `portal_session`, `portal_catalog` (một dòng mỗi bảng). Module `application/portal/` (đăng nhập, phiên, danh mục, giao vé; `install.rs`: manifest, cài/cập nhật, mở), `infrastructure/portal_http.rs`.
+- Đăng nhập Worker URL cố định; làm mới lúc khởi động và mỗi 6 giờ (từ 2026-12-16 do `ui_bridge/apps.rs` lên lịch để kết quả hiện ngay trên thẻ; trước đó vòng nền `run_background` làm mới nhưng UI không đọc lại); vé giao vào `%APPDATA%\<appDataId>\licenses\inbox\psh-portal.key`.
+- Cài/cập nhật từ manifest ký: SHA-256 khớp trước khi ghi đĩa, Authenticode `NOTSIGNED` được cho tài sản cổng (pipeline M4 bên thứ ba vẫn bắt `VALID`), `/S`, kiểm `DisplayVersion` ở `HKCU\…\Uninstall\<displayName>`. Mở app không cần phiên.
+- Màn "Ứng dụng" (`src/views/AppsView.vue`, store `src/stores/portal.ts`).
+- `license-format` lấy từ repo private `Glannt/portal-kit`: CI cần secret `PORTAL_KIT_TOKEN` (hoặc repo public).
+- Chưa làm: ghim app, PSH-104 (quản lý tài khoản), PSH-105 (hướng dẫn vận hành), chống quay lui bản phát hành. Chưa thử tay với Worker và bộ cài thật; đường `reqwest` thật và `WindowsHost` (chạy bộ cài, Authenticode) không có unit test.
+
+## 6c. Chuyển giao diện sang Slint (2026-12-16) — `IN_REVIEW`
+
+> Nhánh `feature/slint-ui`, PR về `dev`. ADR-0011 vẫn **Proposed**. Từ mục này trở xuống, các mô tả Tauri/Vue/npm ở trên là lịch sử.
+
+- **Gỡ web:** xóa `src/` (Vue), `index.html`, `package*.json`, cấu hình Vite/TS/Tailwind, `components.json`, `tools/generate_icons.mjs`; job CI `frontend` bỏ. Không còn Tauri, WebView, Node.
+- **Crate ở `app/`** (đổi từ `src-tauri/`): Rust thuần, `slint`/`slint-build`/`i-slint-backend-testing` ghim `=1.19.1`, `rust-version = "1.95"`. `app/.cargo/config.toml`: linker `rust-lld.exe` cho `x86_64-pc-windows-msvc`, `git-fetch-with-cli`. CI chạy trong `app/` (`defaults.run.working-directory`) để đọc file này.
+- **Tầng giữ nguyên:** `application/`, `domain/`, `infrastructure/`, `config.rs`, `error.rs`, migration 0001–0010. `commands/mod.rs` thành `services.rs`: 16 hàm async thuần nhận `&AppState`, không còn `#[tauri::command]`.
+- **`ui_bridge/`** (`shell`, `home`, `apps`, `settings`): nối callback Slint với `services` qua tokio runtime nền; kết quả về luồng UI bằng `Weak::upgrade_in_event_loop`. `view_model.rs`: hàm thuần có unit test (nút theo ưu tiên Cập nhật > Cài > Mở, câu lỗi tiếng Việt, tìm không phân biệt hoa thường và dấu, chữ viết tắt, màu ô = FNV-1a của `id` mod 6, hạn vé).
+- **Giao diện** (`app/ui/`): cửa sổ không viền, thanh tiêu đề tự vẽ (kéo, nhấp đúp phóng to, 6 px mép đổi kích thước), thanh icon trái, ô tìm kiếm giữa, avatar/đăng nhập phải. Trang Trang chủ (tình trạng backend), Ứng dụng (đăng nhập portal, lưới thẻ, Cài/Cập nhật/Mở, Làm mới, Đăng xuất), Cài đặt (thư mục lưu trữ, quyền riêng tư, quyền provider, kiểm manifest), Giới thiệu (có `AboutSlint`, điều kiện giấy phép Royalty-free 2.0). Icon Lucide SVG kèm `ui/icons/LICENSE` (ISC).
+- **Kính mờ:** renderer Skia (`Rectangle.backdrop-blur`), nền cửa sổ trong suốt + `set_system_backdrop(TransientWindow)` và bo góc Round trên Windows 11. Renderer software (đặt `SLINT_BACKEND=winit-software`) không vẽ được blur nên panel dùng `Theme.glass-fill-opaque`. Theme ice-cream (sáng) / charcoal (tối); `config.toml` mục `[ui] theme = "system" | "light" | "dark"` (mặc định `system`, `#[serde(default)]`).
+- **Cửa sổ:** `window_state.rs` lưu `%APPDATA%\PortableSoftwareHub\window.toml` (width, height, x, y, maximized) khi đóng; khôi phục khi mở, vị trí ngoài mọi màn hình thì đặt giữa, kích thước giới hạn trong màn hình, tối thiểu 900x600; lần đầu theo `window_layout::compute_window_size`.
+- **Kiểm tra:** `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked` (lib + `tests/ui_smoke.rs` bằng testing backend), `cargo build --release` pass. `build.rs` bật debug info của Slint ngoài bản release (cần cho `ui_smoke`).
+- **Sửa sau review tay (2026-12-16, nhánh `fix/apps-page-ui`):** nền cửa sổ vẽ bằng gradient thay SVG blur (phóng to / đổi kích thước bị "Not Responding"); khởi động hiện bản lưu rồi làm mới vé + manifest không báo lỗi, lặp mỗi 6 giờ; `portal_refresh` coi chưa đăng nhập như mất mạng; tìm khóa Uninstall theo tên bỏ dấu (thẻ "Sổ Cái" trước đó không thấy bản đã cài nên không có nút Mở / Cập nhật). Thẻ: nút Gỡ (thùng rác, góc trên phải, hỏi xác nhận) → `portal_uninstall`; Cập nhật là nút tròn chỉ icon; Cài và Mở có icon kèm chữ; ảnh thẻ là icon của tệp chạy (`infrastructure/exe_icon.rs`, `windows-sys` Shell + GDI), chưa cài thì chữ viết tắt. Thanh tiêu đề: nút làm mới gọi cả `system_health` và portal, icon xoay khi đang chạy; avatar chữ thay bằng icon sliders, menu tài khoản mở có hiệu ứng phóng và hiện dần. Lỗi portal hiện bằng toast thay banner đầu trang. Bấm thẻ mở trang chi tiết (`ui/components/app-detail.slint`): ảnh lớn, trạng thái, Cài / Cập nhật / Mở / Gỡ (hỏi xác nhận), bảng phiên bản đã cài, bản mới nhất, thư mục cài, mã sản phẩm; quay lại bằng nút "Tất cả ứng dụng", đổi trang hoặc gõ tìm kiếm cũng đóng chi tiết. Kiểm Authenticode nạp `Microsoft.PowerShell.Security` từ `$PSHOME`: mở Hub từ PowerShell 7 thì `PSModulePath` kế thừa làm `Get-AuthenticodeSignature` lỗi, cài/cập nhật báo `PORTAL_DOCUMENT_INVALID`.
+- **Chưa kiểm tay (owner):** kính mờ ở cả hai theme, `SLINT_BACKEND=winit-software`, đăng nhập portal thật, cài/cập nhật/mở "Sổ Cái", đóng rồi mở lại để kiểm vị trí cửa sổ. Chưa nhúng `.ico` vào exe; chưa có installer.
 
 ## 7. Gate sang M4
 
@@ -108,13 +139,11 @@ Events đã emit: `scan://progress`, `scan://completed`, `scan://cancelled`, `sc
 
 ```powershell
 cd D:/WorkSpace/project/PortableSoftwareHub
-npm install
-npm run tauri -- dev
-npm run typecheck
-npm test
-cargo test --manifest-path src-tauri/Cargo.toml --all-targets
-cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
-npm run tauri -- build
+cd app
+cargo run
+cargo test --locked
+cargo clippy --all-targets --locked -- -D warnings
+cargo build --release
 ```
 
 Config và DB nằm ở `%APPDATA%\PortableSoftwareHub\`; xóa thư mục này để reset sạch.

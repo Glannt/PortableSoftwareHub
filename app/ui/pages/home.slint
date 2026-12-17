@@ -1,0 +1,138 @@
+import { Theme } from "../theme.slint";
+import { GlassPanel } from "../components/glass-panel.slint";
+import { PillButton } from "../components/button.slint";
+import { Section } from "../components/section.slint";
+import { AppTile } from "../components/app-tile.slint";
+import { Portal } from "apps.slint";
+
+// Tình trạng backend; Rust (ui_bridge/home.rs) đặt các property.
+export global HomeData {
+    in property <string> version;
+    in property <int> migrations;
+    in property <string> database;
+    in property <string> config-path;
+    in property <bool> healthy;
+    callback refresh();
+}
+
+component InfoRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> value;
+    spacing: 12px;
+
+    Text {
+        text: root.label;
+        color: Theme.text-muted;
+        font-size: 13px;
+        width: 120px;
+        accessible-role: none;
+    }
+
+    Text {
+        text: root.value;
+        color: Theme.text;
+        font-size: 13px;
+        overflow: elide;
+        accessible-description: root.value;
+    }
+}
+
+// Hàng thẻ cuộn ngang; `kind` là Portal.products[].primary cần hiện.
+component TileRow inherits Flickable {
+    in property <string> kind;
+    // Bấm thẻ: mở chi tiết app ở trang Ứng dụng.
+    callback show-detail(string);
+    // Cao bằng thẻ (AppTile 240×200), mỗi ô rộng thêm 12px làm khoảng cách.
+    height: 200px;
+    content-width: row.preferred-width;
+
+    row := HorizontalLayout {
+        spacing: 0px;
+        for item in Portal.products: Rectangle {
+            width: item.primary == root.kind ? 252px : 0px;
+            if item.primary == root.kind: AppTile {
+                // Sát trái ô, 12px thừa bên phải làm khoảng cách giữa các thẻ.
+                x: 0;
+                item: item;
+                busy: Portal.busy;
+                install(id) => { Portal.install(id); }
+                uninstall(id) => { Portal.uninstall(id); }
+                open(id) => { Portal.open(id); }
+                show-detail(id) => { root.show-detail(id); }
+            }
+        }
+    }
+}
+
+export component HomePage inherits VerticalLayout {
+    in-out property <int> page;
+
+    // Sang trang Ứng dụng và mở chi tiết app `id`.
+    function open-detail(id: string) {
+        root.page = 1;
+        Portal.detail-id = id;
+    }
+    spacing: 16px;
+    alignment: start;
+
+    GlassPanel {
+        height: 96px;
+
+        HorizontalLayout {
+            padding: 20px;
+            spacing: 12px;
+
+            Text {
+                text: Portal.signed-in ? "Xin chào, \{Portal.account}" : "Chào mừng đến Portable Software Hub";
+                horizontal-stretch: 1;
+                color: Theme.text;
+                font-size: 18px;
+                font-weight: 600;
+                vertical-alignment: center;
+                overflow: elide;
+                accessible-role: none;
+            }
+
+            // Nút nằm giữa theo chiều dọc; `y` trong layout bị bỏ qua.
+            VerticalLayout {
+                alignment: center;
+
+                PillButton {
+                    text: "Mở Ứng dụng";
+                    clicked => { root.page = 1; }
+                }
+            }
+        }
+    }
+
+    if Portal.update-count > 0: Section {
+        title: "Có bản cập nhật";
+        TileRow { kind: "update"; show-detail(id) => { root.open-detail(id); } }
+    }
+
+    if Portal.open-count > 0: Section {
+        title: "Đã cài";
+        TileRow { kind: "open"; show-detail(id) => { root.open-detail(id); } }
+    }
+
+    GlassPanel {
+        VerticalLayout {
+            padding: 20px;
+            spacing: 8px;
+
+            Text {
+                text: "Tình trạng hệ thống";
+                color: Theme.text;
+                font-size: 18px;
+                font-weight: 600;
+                accessible-role: none;
+            }
+
+            InfoRow { label: "Trạng thái"; value: HomeData.healthy ? "Hoạt động bình thường" : "Chưa sẵn sàng"; }
+            InfoRow { label: "Phiên bản"; value: HomeData.version; }
+            InfoRow { label: "Migration"; value: HomeData.migrations; }
+            InfoRow { label: "Cơ sở dữ liệu"; value: HomeData.database; }
+            InfoRow { label: "Tệp cấu hình"; value: HomeData.config-path; }
+        }
+    }
+}

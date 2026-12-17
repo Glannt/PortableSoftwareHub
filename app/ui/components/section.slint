@@ -1,0 +1,20 @@
+import { Theme } from "../theme.slint";
+
+// Khối nội dung có tiêu đề.
+export component Section inherits VerticalLayout {
+    in property <string> title;
+
+    spacing: 12px;
+    accessible-role: groupbox;
+    accessible-label: title;
+
+    Text {
+        text: root.title;
+        color: Theme.text;
+        font-size: 18px;
+        font-weight: 600;
+        accessible-role: none;
+    }
+
+    @children
+}

@@ -1,0 +1,373 @@
+import { TextEdit } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { GlassPanel } from "../components/glass-panel.slint";
+import { PillButton } from "../components/button.slint";
+import { TextField } from "../components/text-field.slint";
+import { Section } from "../components/section.slint";
+import { Toggle } from "../components/toggle.slint";
+import { Portal } from "apps.slint";
+
+export struct AccountRow {
+    id: string,
+    name: string,
+    blocked: bool,
+    needs-activation: bool,
+    // Nhãn quyền, nối bằng dấu phẩy.
+    permissions: string,
+}
+
+export struct PermRow {
+    permission: string,
+    label: string,
+    checked: bool,
+}
+
+export struct ProductRow {
+    id: string,
+    name: string,
+    app-data-id: string,
+    in-scope: bool,
+}
+
+// Trang Quản trị (CR-039); Rust (ui_bridge/admin.rs) đặt property và xử lý callback.
+export global Admin {
+    in property <bool> busy;
+    in property <[AccountRow]> accounts;
+    // Quyền chọn được, kèm dấu chọn của form đang mở (tạo mới hoặc sửa `editing-id`).
+    in property <[PermRow]> perms;
+    in property <[string]> roles;
+    // "" khi đang tạo tài khoản mới; khác rỗng khi đang sửa quyền tài khoản đó.
+    in property <string> editing-id;
+    // Form tạo tài khoản; Rust xóa mật khẩu ngay khi gửi, xóa cả form khi tạo xong.
+    in-out property <string> new-id;
+    in-out property <string> new-name;
+    in-out property <string> new-password;
+    // Key vừa cấp; hiện một lần.
+    in property <string> issued-key;
+    in property <string> issued-for;
+    in property <string> issued-expires;
+    in property <[ProductRow]> products;
+    // Báo sau khi lưu sản phẩm (đường dẫn tệp khóa riêng).
+    in property <string> notice;
+    // Form sản phẩm.
+    in-out property <bool> product-form-open;
+    in-out property <bool> product-create;
+    in-out property <string> p-id;
+    in-out property <string> p-name;
+    in-out property <string> p-app-data-id;
+    in-out property <string> p-manifest-url;
+    in-out property <string> p-perms;
+    in-out property <string> p-roles;
+    callback load();
+    callback set-perm(int, bool);
+    callback apply-role(int);
+    // Tạo từ new-id, new-name, new-password ("" → cấp key kích hoạt).
+    callback create-account();
+    callback edit-permissions(string);
+    callback save-permissions();
+    callback cancel-edit();
+    callback set-blocked(string, bool);
+    callback new-key(string);
+    callback hide-key();
+    callback new-product();
+    callback edit-product(string);
+    // `true`: tạo khóa phát hành mới khi lưu.
+    callback save-product(bool);
+}
+
+component Hint inherits Text {
+    color: Theme.text-muted;
+    font-size: 12px;
+    wrap: word-wrap;
+}
+
+component Card inherits GlassPanel {
+    VerticalLayout {
+        padding: 16px;
+        spacing: 10px;
+        @children
+    }
+}
+
+// Danh sách quyền có công tắc và nút vai trò mẫu.
+component PermEditor inherits VerticalLayout {
+    spacing: 8px;
+
+    if Admin.roles.length > 0: HorizontalLayout {
+        spacing: 6px;
+        alignment: start;
+
+        Hint { text: "Vai trò mẫu:"; vertical-alignment: center; }
+
+        for role[i] in Admin.roles: PillButton {
+            text: role;
+            primary: false;
+            clicked => { Admin.apply-role(i); }
+        }
+    }
+
+    for row[i] in Admin.perms: Toggle {
+        text: row.label;
+        hint: row.permission;
+        checked: row.checked;
+        enabled: !Admin.busy;
+        toggled(v) => { Admin.set-perm(i, v); }
+    }
+
+    if Admin.perms.length == 0: Hint {
+        text: "Chưa có danh mục sản phẩm. Bấm Làm mới ở thanh trên rồi mở lại trang này.";
+    }
+}
+
+export component AdminPage inherits VerticalLayout {
+    spacing: 16px;
+    alignment: start;
+
+    init => { Admin.load(); }
+
+    if Admin.issued-key != "": Card {
+        Text {
+            text: "Key kích hoạt cho \{Admin.issued-for}";
+            color: Theme.text;
+            font-size: 15px;
+            font-weight: 600;
+        }
+
+        // Chọn được để sao chép; chỉ hiện một lần.
+        TextInput {
+            text: Admin.issued-key;
+            read-only: true;
+            single-line: true;
+            color: Theme.text;
+            font-size: 20px;
+            font-weight: 600;
+            accessible-label: "Key kích hoạt";
+        }
+
+        Hint {
+            text: "Hết hạn: \{Admin.issued-expires}. Gửi key cho người dùng; họ chọn \"Kích hoạt bằng key\" ở Hub và tự đặt mật khẩu. Key chỉ hiện lần này.";
+        }
+
+        HorizontalLayout {
+            alignment: start;
+
+            PillButton {
+                text: "Đã gửi, ẩn key";
+                clicked => { Admin.hide-key(); }
+            }
+        }
+    }
+
+    if Admin.notice != "": Text {
+        text: Admin.notice;
+        color: Theme.accent;
+        font-size: 13px;
+        wrap: word-wrap;
+        accessible-role: AccessibleRole.text;
+        accessible-label: self.text;
+    }
+
+    if Portal.can-manage-accounts: Section {
+        title: "Tài khoản";
+
+        Card {
+            Text {
+                text: Admin.editing-id == "" ? "Tạo tài khoản" : "Sửa quyền: \{Admin.editing-id}";
+                color: Theme.text;
+                font-size: 15px;
+                font-weight: 600;
+            }
+
+            if Admin.editing-id == "": HorizontalLayout {
+                spacing: 12px;
+
+                TextField {
+                    label: "Mã tài khoản (a-z, 0-9, . _ -)";
+                    text <=> Admin.new-id;
+                    enabled: !Admin.busy;
+                }
+
+                TextField {
+                    label: "Tên hiển thị";
+                    text <=> Admin.new-name;
+                    enabled: !Admin.busy;
+                }
+
+                TextField {
+                    label: "Mật khẩu (để trống: cấp key)";
+                    text <=> Admin.new-password;
+                    input-type: password;
+                    enabled: !Admin.busy;
+                }
+            }
+
+            PermEditor { }
+
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+
+                if Admin.editing-id == "": PillButton {
+                    text: Admin.busy ? "Đang tạo…" : "Tạo tài khoản";
+                    enabled: !Admin.busy;
+                    clicked => { Admin.create-account(); }
+                }
+
+                if Admin.editing-id != "": PillButton {
+                    text: "Lưu quyền";
+                    enabled: !Admin.busy;
+                    clicked => { Admin.save-permissions(); }
+                }
+
+                if Admin.editing-id != "": PillButton {
+                    text: "Hủy";
+                    primary: false;
+                    clicked => { Admin.cancel-edit(); }
+                }
+            }
+        }
+
+        for acc in Admin.accounts: Card {
+            HorizontalLayout {
+                spacing: 12px;
+
+                VerticalLayout {
+                    spacing: 2px;
+                    horizontal-stretch: 1;
+
+                    Text {
+                        text: acc.name + "  (" + acc.id + ")";
+                        color: Theme.text;
+                        font-size: 14px;
+                        font-weight: 600;
+                    }
+
+                    Hint {
+                        text: (acc.blocked ? "Đã chặn · " : "") + (acc.needs-activation ? "Chưa kích hoạt · " : "") + (acc.permissions != "" ? acc.permissions : "Chưa có quyền");
+                    }
+                }
+
+                PillButton {
+                    text: "Sửa quyền";
+                    primary: false;
+                    enabled: !Admin.busy;
+                    clicked => { Admin.edit-permissions(acc.id); }
+                }
+
+                PillButton {
+                    text: "Cấp key mới";
+                    primary: false;
+                    enabled: !Admin.busy;
+                    clicked => { Admin.new-key(acc.id); }
+                }
+
+                PillButton {
+                    text: acc.blocked ? "Mở chặn" : "Chặn";
+                    primary: false;
+                    enabled: !Admin.busy;
+                    clicked => { Admin.set-blocked(acc.id, !acc.blocked); }
+                }
+            }
+        }
+    }
+
+    if Portal.can-manage-products: Section {
+        title: "Sản phẩm";
+
+        HorizontalLayout {
+            alignment: start;
+
+            PillButton {
+                text: "Thêm sản phẩm";
+                enabled: !Admin.busy;
+                clicked => { Admin.new-product(); }
+            }
+        }
+
+        if Admin.product-form-open: Card {
+            Text {
+                text: Admin.product-create ? "Thêm sản phẩm" : "Sửa sản phẩm \{Admin.p-id}";
+                color: Theme.text;
+                font-size: 15px;
+                font-weight: 600;
+            }
+
+            HorizontalLayout {
+                spacing: 12px;
+
+                if Admin.product-create: TextField { label: "Mã sản phẩm (vd. acc-soft)"; text <=> Admin.p-id; }
+                TextField { label: "Tên hiển thị (trùng tên trong Programs and Features)"; text <=> Admin.p-name; }
+                TextField { label: "Thư mục AppData (appDataId)"; text <=> Admin.p-app-data-id; }
+            }
+
+            TextField { label: "URL manifest (https://)"; text <=> Admin.p-manifest-url; }
+
+            Text { text: "Quyền, mỗi dòng: mã = Nhãn"; color: Theme.text; font-size: 13px; }
+            TextEdit { text <=> Admin.p-perms; height: 90px; }
+
+            Text { text: "Vai trò mẫu, mỗi dòng: Tên vai trò: mã1, mã2"; color: Theme.text; font-size: 13px; }
+            TextEdit { text <=> Admin.p-roles; height: 70px; }
+
+            Hint {
+                text: Admin.product-create
+                    ? "Khi lưu, Hub tạo khóa phát hành trên máy này: khóa riêng ghi vào tệp trong PortableHub\\release-keys, chỉ khóa công khai gửi lên máy chủ. Hãy chép tệp đó ra nơi an toàn."
+                    : "Đổi khóa phát hành: bản cài ký bằng khóa cũ sẽ không còn được Hub chấp nhận.";
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+
+                PillButton {
+                    text: Admin.busy ? "Đang lưu…" : "Lưu";
+                    enabled: !Admin.busy;
+                    clicked => { Admin.save-product(false); }
+                }
+
+                if !Admin.product-create: PillButton {
+                    text: "Lưu và đổi khóa phát hành";
+                    primary: false;
+                    enabled: !Admin.busy;
+                    clicked => { Admin.save-product(true); }
+                }
+
+                PillButton {
+                    text: "Đóng";
+                    primary: false;
+                    clicked => { Admin.product-form-open = false; }
+                }
+            }
+        }
+
+        for p in Admin.products: Card {
+            HorizontalLayout {
+                spacing: 12px;
+
+                VerticalLayout {
+                    spacing: 2px;
+                    horizontal-stretch: 1;
+
+                    Text {
+                        text: p.name + "  (" + p.id + ")";
+                        color: Theme.text;
+                        font-size: 14px;
+                        font-weight: 600;
+                    }
+
+                    Hint {
+                        text: p.in-scope
+                            ? "AppData: \{p.app-data-id}"
+                            : "AppData: \{p.app-data-id} · Chứng chỉ máy chủ chưa phủ quyền của sản phẩm này: chủ sở hữu cần cấp lại chứng chỉ Worker.";
+                    }
+                }
+
+                PillButton {
+                    text: "Sửa";
+                    primary: false;
+                    enabled: !Admin.busy;
+                    clicked => { Admin.edit-product(p.id); }
+                }
+            }
+        }
+    }
+}

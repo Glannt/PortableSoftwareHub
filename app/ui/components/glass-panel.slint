@@ -1,0 +1,10 @@
+import { Theme } from "../theme.slint";
+
+// Mặt kính: nền mờ qua backdrop-blur, nền đặc khi renderer không có blur.
+export component GlassPanel inherits Rectangle {
+    background: Theme.glass-fill;
+    backdrop-blur: Theme.glass-blur;
+    border-width: 1px;
+    border-color: Theme.glass-border;
+    border-radius: 12px;
+}

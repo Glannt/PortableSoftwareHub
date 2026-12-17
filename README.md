@@ -2,7 +2,7 @@
 
 Nền tảng desktop **Windows-first, local-first** để khám phá, kiểm kê, quản lý vòng đời và cập nhật phần mềm trên máy cá nhân.
 
-> **Trạng thái repo:** đã triển khai **M1 — Foundation & Architecture**, **M2 — Inventory & Scanner** và **M3 — Provider Framework** (capability grants, 3 builtin providers, adoption consent, CLI boundary, manifest validation, version check local-only). Update/install engine là mục tiêu M4–M7. Chi tiết xem [`docs/engineering/IMPLEMENTATION-STATUS.md`](docs/engineering/IMPLEMENTATION-STATUS.md).
+> **Trạng thái repo:** đã triển khai **M1 — Foundation & Architecture**, **M2 — Inventory & Scanner** và **M3 — Provider Framework** (capability grants, 3 builtin providers, adoption consent, CLI boundary, manifest validation, version check local-only). Update/install engine là mục tiêu M4–M7. Ngày 2026-12-16 đã gỡ Inventory, Scanner, Update Center và Discover khỏi app; app còn Dashboard, Ứng dụng (portal) và Settings. Chi tiết xem [`docs/engineering/IMPLEMENTATION-STATUS.md`](docs/engineering/IMPLEMENTATION-STATUS.md).
 
 ## Ba nhiệm vụ độc lập nhưng liên kết
 
@@ -41,9 +41,9 @@ Ba context giao tiếp qua **application services**, không phụ thuộc implem
 | [`docs/architecture/STORAGE-ARCHITECTURE.md`](docs/architecture/STORAGE-ARCHITECTURE.md) | Apps/Downloads/Cache/Backups roots, migration |
 | [`docs/architecture/SECURITY.md`](docs/architecture/SECURITY.md) | Threat model, trust policy, secret handling |
 | [`docs/architecture/adr/`](docs/architecture/adr/README.md) | ADR-0001 … ADR-0008 |
-| [`docs/engineering/API-CONTRACTS.md`](docs/engineering/API-CONTRACTS.md) | Tauri IPC commands, events, DTO, error envelope |
+| [`docs/engineering/API-CONTRACTS.md`](docs/engineering/API-CONTRACTS.md) | (Lịch sử) Tauri IPC commands, DTO, error envelope; app hiện gọi `services` trực tiếp |
 | [`docs/engineering/ERROR-CATALOG.md`](docs/engineering/ERROR-CATALOG.md) | Mã lỗi, mapping, recovery |
-| [`docs/engineering/CODING-STANDARDS.md`](docs/engineering/CODING-STANDARDS.md) | Rust/TypeScript/testing conventions |
+| [`docs/engineering/CODING-STANDARDS.md`](docs/engineering/CODING-STANDARDS.md) | Rust/Slint/testing conventions |
 | [`docs/engineering/RELEASE-PROCESS.md`](docs/engineering/RELEASE-PROCESS.md) | Installer + portable build, release gate |
 | [`docs/engineering/IMPLEMENTATION-STATUS.md`](docs/engineering/IMPLEMENTATION-STATUS.md) | Trạng thái M1+M2+M3, command list, verification results |
 | [`docs/qa/`](docs/qa/TEST-STRATEGY.md) | Test strategy, cases, AC, performance baseline |
@@ -51,19 +51,16 @@ Ba context giao tiếp qua **application services**, không phụ thuộc implem
 
 ## Stack đã chốt
 
-Tauri 2 · Vue 3 · TypeScript · Pinia · Tailwind CSS + shadcn-vue · Rust (Tokio) · SQLite + SQLx · Serde · reqwest · zip + 7z · tracing · Vitest + cargo test · Playwright · GitHub Actions.
+Rust · Slint (winit + Skia) · Tokio · SQLite + SQLx · Serde · reqwest · zip + 7z · tracing · cargo test · GitHub Actions.
 
 ## Chạy locally
 
 ```bash
-npm install
-npm run dev            # Vite dev server (frontend only)
-npm run tauri -- dev   # App đầy đủ (frontend + Rust core)
-npm run build          # typecheck + bundle frontend
-npm test               # Vitest
-cargo test --manifest-path src-tauri/Cargo.toml --all-targets
-cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
-npm run tauri -- build # MSI + NSIS installer
+cd app
+cargo run                    # chạy app (debug)
+cargo test --locked
+cargo clippy --all-targets --locked -- -D warnings
+cargo build --release        # target/release/portable-software-hub.exe
 ```
 
 ## Bước tiếp theo

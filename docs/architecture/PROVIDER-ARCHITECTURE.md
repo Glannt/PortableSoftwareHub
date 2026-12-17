@@ -199,14 +199,14 @@ ArtCraftProvider
 
 | Thành phần | Implement | Ghi chú |
 |---|---|---|
-| Capability model | `src-tauri/src/domain/provider.rs` | 9 capability, trust policy, `allows()` gate |
+| Capability model | `app/src/domain/provider.rs` | 9 capability, trust policy, `allows()` gate |
 | Grant storage | `migrations/0006_provider_grants.sql` | PK `(provider_id, capability)`, audit riêng |
-| Builtin matrix | `src-tauri/src/infrastructure/provider/builtin.rs` | GitHub, WinGet, Scoop, Chocolatey seed idempotent |
-| CLI boundary | `src-tauri/src/infrastructure/provider/process.rs` | allowlist, args array, timeout/cancel, cap 1 MiB, `CREATE_NO_WINDOW` |
-| Manifest validator | `src-tauri/src/infrastructure/provider/manifest.rs` | chặn shell fields, placeholder lạ, HTTP URL, absolute path ngoài allowlist |
-| Adoption | `src-tauri/src/application/provider.rs` | preview/adopt/revoke/list; consent=true bắt buộc; revoke không xóa app |
-| Version check | `src-tauri/src/application/provider.rs` | **local-only**, đọc `releases` đã lưu; không gọi network |
-| IPC | `src-tauri/src/commands/mod.rs` | 14 command snake_case, event `provider://error` |
+| Builtin matrix | `app/src/infrastructure/provider/builtin.rs` | GitHub, WinGet, Scoop, Chocolatey seed idempotent |
+| CLI boundary | `app/src/infrastructure/provider/process.rs` | allowlist, args array, timeout/cancel, cap 1 MiB, `CREATE_NO_WINDOW` |
+| Manifest validator | `app/src/infrastructure/provider/manifest.rs` | chặn shell fields, placeholder lạ, HTTP URL, absolute path ngoài allowlist |
+| Adoption | `app/src/application/provider.rs` | preview/adopt/revoke/list; consent=true bắt buộc; revoke không xóa app |
+| Version check | `app/src/application/provider.rs` | **local-only**, đọc `releases` đã lưu; không gọi network |
+| IPC | `src-tauri/src/commands/mod.rs` (Lịch sử; nay `app/src/services.rs`) | 14 command snake_case, event `provider://error` |
 | UI | `src/views/{Discover,Inventory,Settings}View.vue` | capability chips, grant toggles, Adopt wizard, version result |
 
 **Giới hạn cố ý:** chưa có adapter network/search/download thật; capability conditional của GitHub vẫn `false` nên UI hiển thị Manual/Unsupported thay vì action. Strategy ranking M3 chỉ dùng trust + builtin + current provider + grant. M4 sẽ thay bằng adapter runtime có staging/verification/rollback.

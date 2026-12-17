@@ -1,0 +1,195 @@
+import { Theme } from "../theme.slint";
+import { IconButton, PillButton } from "button.slint";
+import { SearchBox } from "search-box.slint";
+import { Portal } from "../pages/apps.slint";
+import { HomeData } from "../pages/home.slint";
+
+// Thanh tiêu đề tự vẽ: kéo để di chuyển, nhấp đúp để phóng to / thu về.
+export component TitleBar inherits Rectangle {
+    in property <bool> maximized;
+    in-out property <string> query;
+    callback drag-window();
+    callback toggle-maximize();
+    callback minimize();
+    callback close-window();
+
+    height: 48px;
+
+    // Bắt đầu kéo khi chuột đã di chuyển, để nhấp đúp vẫn tới được double-clicked.
+    TouchArea {
+        moved => {
+            if (self.pressed) {
+                root.drag-window();
+            }
+        }
+        double-clicked => { root.toggle-maximize(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 16px;
+        spacing: 10px;
+        alignment: space-between;
+
+        HorizontalLayout {
+            spacing: 10px;
+            width: 240px;
+
+            Image {
+                source: Theme.dark ? @image-url("../icons/app-dark.svg") : @image-url("../icons/app.svg");
+                width: 26px;
+                accessible-role: none;
+            }
+
+            Text {
+                text: "Portable Software Hub";
+                color: Theme.text;
+                font-size: 13px;
+                vertical-alignment: center;
+            }
+        }
+
+        SearchBox {
+            visible: Portal.signed-in && !Portal.loading;
+            y: (root.height - self.height) / 2;
+            width: 420px;
+            text <=> root.query;
+        }
+
+        HorizontalLayout {
+            alignment: end;
+            width: 240px;
+
+            // Làm mới cả tình trạng backend và danh sách app; icon xoay trong lúc portal đang chạy.
+            IconButton {
+                // Icon tĩnh ẩn đi khi đang xoay (Image bên dưới thay chỗ).
+                icon: Portal.busy ? @image-url("") : @image-url("../icons/refresh-cw.svg");
+                label: "Làm mới";
+                visible: !Portal.loading;
+                height: 48px;
+                border-radius: 0;
+                enabled: !Portal.busy;
+                clicked => {
+                    HomeData.refresh();
+                    Portal.refresh();
+                }
+
+                Image {
+                    source: @image-url("../icons/refresh-cw.svg");
+                    width: 16px;
+                    height: 16px;
+                    colorize: Theme.text;
+                    visible: Portal.busy;
+                    transform-rotation: Portal.busy ? (animation-tick() / 1s) * 360deg : 0deg;
+                    accessible-role: none;
+                }
+            }
+
+            if Portal.signed-in && !Portal.loading: IconButton {
+                y: (root.height - self.height) / 2;
+                width: 36px;
+                height: 32px;
+                icon: @image-url("../icons/sliders-horizontal.svg");
+                icon-size: 18px;
+                label: "Tài khoản \{Portal.account}";
+                clicked => { menu.show(); }
+
+                menu := PopupWindow {
+                    x: parent.width - self.width;
+                    y: 40px;
+                    width: 280px;
+
+                    panel := Rectangle {
+                        // Mở ra: phóng từ 92% lên 100% và hiện dần, neo ở góc trên phải.
+                        property <bool> open;
+                        // Bật sau khung đầu: gán trong `init` thì giá trị đầu không bao giờ được vẽ, không có hiệu ứng.
+                        Timer { interval: 16ms; running: !panel.open; triggered => { panel.open = true; } }
+                        opacity: self.open ? 1 : 0;
+                        transform-scale: self.open ? 1 : 0.92;
+                        transform-origin: { x: self.width, y: 0 };
+                        animate opacity, transform-scale { duration: 160ms; easing: ease-out; }
+                        background: Theme.glass-fill-opaque;
+                        border-radius: 12px;
+                        border-width: 1px;
+                        border-color: Theme.glass-border;
+                        drop-shadow-blur: 16px;
+                        drop-shadow-color: #00000033;
+
+                        VerticalLayout {
+                            padding: 16px;
+                            spacing: 8px;
+
+                            Text {
+                                text: Portal.account;
+                                color: Theme.text;
+                                font-size: 14px;
+                                font-weight: 600;
+                                overflow: elide;
+                            }
+
+                            Text {
+                                text: "Hết hạn: \{Portal.expires != "" ? Portal.expires : "—"}";
+                                color: Theme.text-muted;
+                                font-size: 12px;
+                            }
+
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+
+                                PillButton {
+                                    text: "Làm mới";
+                                    primary: false;
+                                    enabled: !Portal.busy;
+                                    clicked => { Portal.refresh(); }
+                                }
+
+                                PillButton {
+                                    text: "Đăng xuất";
+                                    primary: false;
+                                    enabled: !Portal.busy;
+                                    clicked => { Portal.logout(); }
+                                }
+                            }
+
+                            Text {
+                                text: "Đăng xuất Hub thì các ứng dụng mở từ Hub cũng đăng xuất.";
+                                color: Theme.text-muted;
+                                font-size: 11px;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle { width: 12px; }
+
+            IconButton {
+                icon: @image-url("../icons/minus.svg");
+                label: "Thu nhỏ";
+                height: 48px;
+                border-radius: 0;
+                clicked => { root.minimize(); }
+            }
+
+            IconButton {
+                icon: root.maximized ? @image-url("../icons/copy.svg") : @image-url("../icons/square.svg");
+                icon-size: 14px;
+                label: root.maximized ? "Khôi phục" : "Phóng to";
+                height: 48px;
+                border-radius: 0;
+                clicked => { root.toggle-maximize(); }
+            }
+
+            IconButton {
+                icon: @image-url("../icons/x.svg");
+                label: "Đóng";
+                height: 48px;
+                border-radius: 0;
+                hover-background: #C42B1C;
+                hover-icon-color: #FFFFFF;
+                clicked => { root.close-window(); }
+            }
+        }
+    }
+}

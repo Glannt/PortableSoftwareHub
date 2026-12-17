@@ -1,0 +1,101 @@
+import { Theme } from "../theme.slint";
+import { Portal } from "../pages/apps.slint";
+
+component NavItem inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <bool> selected;
+    callback clicked();
+
+    height: 64px;
+    border-radius: 8px;
+    background: selected || touch.has-hover ? Theme.glass-fill : transparent;
+    accessible-role: tab;
+    accessible-label: label;
+    accessible-item-selected: selected;
+    accessible-action-default => { touch.clicked(); }
+
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+
+    // Vạch accent bên trái của mục đang chọn.
+    Rectangle {
+        visible: root.selected;
+        x: 0;
+        width: 3px;
+        height: 20px;
+        border-radius: 1.5px;
+        background: Theme.accent;
+    }
+
+    VerticalLayout {
+        alignment: center;
+        spacing: 4px;
+
+        Image {
+            source: root.icon;
+            height: 20px;
+            colorize: root.selected ? Theme.accent : Theme.text;
+            accessible-role: none;
+        }
+
+        Text {
+            text: root.label;
+            color: root.selected ? Theme.text : Theme.text-muted;
+            font-size: 11px;
+            font-weight: root.selected ? 600 : 400;
+            horizontal-alignment: center;
+            accessible-role: none;
+        }
+    }
+}
+
+// Thanh trái: Trang chủ, Ứng dụng ở trên; Cài đặt, Giới thiệu ở cuối.
+export component NavRail inherits Rectangle {
+    in-out property <int> page;
+
+    width: 88px;
+
+    VerticalLayout {
+        padding: 8px;
+        spacing: 4px;
+
+        NavItem {
+            icon: @image-url("../icons/home.svg");
+            label: "Trang chủ";
+            selected: root.page == 0;
+            clicked => { root.page = 0; }
+        }
+
+        NavItem {
+            icon: @image-url("../icons/layout-grid.svg");
+            label: "Ứng dụng";
+            selected: root.page == 1;
+            clicked => { root.page = 1; }
+        }
+
+        if Portal.can-manage-accounts || Portal.can-manage-products: NavItem {
+            icon: @image-url("../icons/shield.svg");
+            label: "Quản trị";
+            selected: root.page == 4;
+            clicked => { root.page = 4; }
+        }
+
+        Rectangle { }
+
+        NavItem {
+            icon: @image-url("../icons/settings.svg");
+            label: "Cài đặt";
+            selected: root.page == 2;
+            clicked => { root.page = 2; }
+        }
+
+        NavItem {
+            icon: @image-url("../icons/info.svg");
+            label: "Giới thiệu";
+            selected: root.page == 3;
+            clicked => { root.page = 3; }
+        }
+    }
+}

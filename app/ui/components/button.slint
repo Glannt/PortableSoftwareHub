@@ -1,0 +1,108 @@
+import { Theme } from "../theme.slint";
+
+// Nút chỉ có icon (nút cửa sổ, avatar). Nhãn tiếng Việt nằm ở accessible-label.
+export component IconButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <length> icon-size: 16px;
+    in property <brush> base-background: transparent;
+    in property <color> icon-color: Theme.text;
+    in property <brush> hover-background: Theme.glass-fill;
+    in property <color> hover-icon-color: Theme.text;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    width: 46px;
+    height: 32px;
+    border-radius: 6px;
+    opacity: enabled ? 1 : 0.5;
+    background: touch.has-hover && enabled ? hover-background : base-background;
+    accessible-role: button;
+    accessible-label: label;
+    accessible-enabled: enabled;
+    accessible-action-default => { if (enabled) { root.clicked(); } }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+
+    Image {
+        source: root.icon;
+        width: root.icon-size;
+        height: root.icon-size;
+        colorize: touch.has-hover && root.enabled ? root.hover-icon-color : root.icon-color;
+        accessible-role: none;
+    }
+}
+
+// Nút dạng viên thuốc có chữ, icon tùy chọn bên trái chữ. `primary` tô màu accent.
+// Không có chữ thì thành nút tròn, icon nằm giữa; khi đó đặt `label` cho trình đọc màn hình.
+export component PillButton inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <string> label;
+    property <bool> icon-only: root.text == "" && root.icon.width > 0;
+    in property <bool> primary: true;
+    // Chỗ chật (thẻ ứng dụng 240px, hai nút một hàng): padding hẹp, thấp hơn.
+    in property <bool> compact;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    height: root.compact ? 30px : 34px;
+    min-width: root.icon-only ? self.height : 64px;
+    // Vừa chữ: layout không kéo nút giãn ra chiếm chỗ trống.
+    horizontal-stretch: 0;
+    // Nút tròn khi chỉ có icon; còn lại co giãn theo chữ như cũ.
+    max-width: root.icon-only ? self.height : 100000px;
+    border-radius: self.height / 2;
+    opacity: enabled ? 1 : 0.5;
+    background: primary ? (touch.has-hover && enabled ? Theme.accent.darker(10%) : Theme.accent) : (touch.has-hover && enabled ? Theme.glass-fill : transparent);
+    border-width: primary ? 0 : 1px;
+    border-color: Theme.glass-border;
+    accessible-role: button;
+    accessible-label: root.text != "" ? root.text : root.label;
+    accessible-enabled: enabled;
+    accessible-action-default => { if (enabled) { root.clicked(); } }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+
+    if root.icon-only: Image {
+        source: root.icon;
+        width: 16px;
+        height: 16px;
+        colorize: root.primary ? Theme.accent-text : Theme.text;
+        accessible-role: none;
+    }
+
+    if !root.icon-only: HorizontalLayout {
+        // ~2rem mỗi bên: nút vừa chữ nhưng không chật.
+        padding-left: root.compact ? (root.icon.width > 0 ? 12px : 16px) : (root.icon.width > 0 ? 24px : 32px);
+        padding-right: root.compact ? 16px : 32px;
+        spacing: 6px;
+
+        if root.icon.width > 0: Image {
+            source: root.icon;
+            width: 14px;
+            height: 14px;
+            y: (root.height - self.height) / 2;
+            colorize: root.primary ? Theme.accent-text : Theme.text;
+            accessible-role: none;
+        }
+
+        Text {
+            text: root.text;
+            color: root.primary ? Theme.accent-text : Theme.text;
+            font-size: 13px;
+            font-weight: 600;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+    }
+}

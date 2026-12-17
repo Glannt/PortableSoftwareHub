@@ -1,0 +1,187 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { GlassPanel } from "components/glass-panel.slint";
+import { TitleBar } from "components/title-bar.slint";
+import { NavRail } from "components/nav-rail.slint";
+import { Toast } from "components/toast.slint";
+import { AppsPage, Portal, ProductItem } from "pages/apps.slint";
+import { HomePage, HomeData } from "pages/home.slint";
+import { SettingsPage, SettingsData, GrantRow } from "pages/settings.slint";
+import { AboutPage } from "pages/about.slint";
+import { SignInPage } from "pages/sign-in.slint";
+import { SyncPage } from "pages/sync.slint";
+import { AdminPage, Admin, AccountRow, PermRow, ProductRow } from "pages/admin.slint";
+
+export { Theme, Portal, ProductItem, HomeData, SettingsData, GrantRow, Admin, AccountRow, PermRow, ProductRow }
+
+// Vùng mép để đổi kích thước. `direction` theo thứ tự winit ResizeDirection:
+// 0 East, 1 North, 2 NorthEast, 3 NorthWest, 4 South, 5 SouthEast, 6 SouthWest, 7 West.
+component ResizeEdge inherits TouchArea {
+    in property <int> direction;
+    callback resize(int);
+
+    pointer-event(event) => {
+        if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+            root.resize(root.direction);
+        }
+    }
+}
+
+// Đốm màu loang: gradient tròn mờ dần về trong suốt. Tâm và cỡ theo tỉ lệ cửa sổ.
+component Blob inherits Rectangle {
+    in property <color> tint;
+    in property <float> cx;
+    in property <float> cy;
+    in property <length> size;
+    // Kích thước vùng chứa (component không đọc được `parent`).
+    in property <length> area-width;
+    in property <length> area-height;
+    x: self.cx * self.area-width - self.size / 2;
+    y: self.cy * self.area-height - self.size / 2;
+    width: self.size;
+    height: self.size;
+    background: @radial-gradient(circle, self.tint 0%, self.tint.transparentize(60%) 35%, transparent 70%);
+}
+
+// Nền cửa sổ vẽ bằng gradient. Không dùng ảnh SVG có feGaussianBlur: Slint rasterize lại ảnh
+// đó mỗi lần đổi kích thước, mất vài giây ở màn 1080p và làm cửa sổ "Not Responding".
+component Backdrop inherits Rectangle {
+    // Độ đậm của đốm: tối nhạt hơn để chữ sáng vẫn đọc được.
+    property <float> strength: 0.85 - 0.6 * Theme.e;
+    property <length> unit: Math.max(self.width, self.height);
+    background: Theme.bg.transparentize(10%);
+
+    Blob { tint: #F8C8DC.transparentize(1 - root.strength); cx: 0.16; cy: 0.22; size: root.unit * 0.6; area-width: root.width; area-height: root.height; }
+    Blob { tint: #BFD8F7.transparentize(1 - root.strength); cx: 0.81; cy: 0.18; size: root.unit * 0.56; area-width: root.width; area-height: root.height; }
+    Blob { tint: #D9CCF5.transparentize(1 - root.strength); cx: 0.51; cy: 0.56; size: root.unit * 0.62; area-width: root.width; area-height: root.height; }
+    Blob { tint: #BDE7D6.transparentize(1 - root.strength); cx: 0.14; cy: 0.86; size: root.unit * 0.52; area-width: root.width; area-height: root.height; }
+    Blob { tint: #FFE1A8.transparentize(1 - root.strength); cx: 0.86; cy: 0.82; size: root.unit * 0.58; area-width: root.width; area-height: root.height; }
+    Blob { tint: #F6D1C1.transparentize(1 - root.strength); cx: 0.62; cy: 0.96; size: root.unit * 0.44; area-width: root.width; area-height: root.height; }
+}
+
+export component AppWindow inherits Window {
+    // 0 Trang chủ, 1 Ứng dụng, 2 Cài đặt, 3 Giới thiệu, 4 Quản trị.
+    in-out property <int> page: 0;
+    in-out property <string> query;
+    // Phiên bản app (CARGO_PKG_VERSION), Rust đặt lúc khởi động.
+    in property <string> app-version;
+    callback drag-window();
+    callback resize-window(int);
+    callback toggle-maximize();
+    callback minimize();
+    callback close-window();
+
+    // Đổi theme thì màu chuyển dần thay vì đổi nền đột ngột: Timer bước Theme.t về đích (~350ms; timer Windows thường 30-40ms/lần).
+    // Không dùng `animate` + `changed`: không item nào vẽ đọc property đó nên Slint không
+    // xin vẽ lại từng frame, màu nhảy thẳng tới cuối.
+    property <float> theme-target: Theme.dark ? 1 : 0;
+    init => {
+        Theme.t = self.theme-target;
+    }
+    Timer {
+        interval: 16ms;
+        running: Theme.t != root.theme-target;
+        triggered => {
+            Theme.t = root.theme-target > Theme.t
+                ? Math.min(root.theme-target, Theme.t + 0.09)
+                : Math.max(root.theme-target, Theme.t - 0.09);
+        }
+    }
+
+    // Rời trang Ứng dụng thì đóng chi tiết app (Trang chủ mở thẳng chi tiết khi sang trang 1).
+    changed page => {
+        if (self.page != 1) {
+            Portal.detail-id = "";
+        }
+    }
+
+    changed query => {
+        Portal.detail-id = "";
+        // Gõ chữ ở Trang chủ thì sang Ứng dụng để thấy kết quả lọc.
+        if (self.query != "" && self.page == 0) {
+            self.page = 1;
+        }
+        Portal.search(self.query);
+    }
+
+    title: "Portable Software Hub";
+    // Logo đen nền trong suốt: theme tối dùng bản đảo màu để không chìm vào nền.
+    icon: Theme.dark ? @image-url("icons/app-dark.svg") : @image-url("icons/app.svg");
+    no-frame: true;
+    background: transparent;
+    min-width: 900px;
+    min-height: 600px;
+    preferred-width: 1100px;
+    preferred-height: 720px;
+
+    Backdrop { }
+
+    VerticalLayout {
+        TitleBar {
+            maximized: root.maximized;
+            query <=> root.query;
+            drag-window => { root.drag-window(); }
+            toggle-maximize => { root.toggle-maximize(); }
+            minimize => { root.minimize(); }
+            close-window => { root.close-window(); }
+        }
+
+        // Chưa đăng nhập (hoặc vé hết hạn): chỉ màn hình đăng nhập, không vào được trang nào.
+        if Portal.loading: SyncPage { }
+        if !Portal.loading && !Portal.signed-in: SignInPage { }
+
+        if !Portal.loading && Portal.signed-in: HorizontalLayout {
+            padding-right: 12px;
+            padding-bottom: 12px;
+
+            NavRail {
+                page <=> root.page;
+            }
+
+            GlassPanel {
+                ScrollView {
+                    VerticalLayout {
+                        padding: 24px;
+                        spacing: 16px;
+                        alignment: start;
+
+                        Text {
+                            text: root.page == 0 ? "Trang chủ" : root.page == 1 ? "Ứng dụng" : root.page == 2 ? "Cài đặt" : root.page == 3 ? "Giới thiệu" : "Quản trị";
+                            color: Theme.text;
+                            font-size: 24px;
+                            font-weight: 600;
+                            accessible-role: none;
+                        }
+
+                        if root.page == 0: HomePage { page <=> root.page; }
+                        if root.page == 1: AppsPage { query: root.query; }
+                        if root.page == 2: SettingsPage { }
+                        if root.page == 3: AboutPage { version: root.app-version; }
+                        if root.page == 4: AdminPage { }
+                    }
+                }
+            }
+        }
+    }
+
+    // Toast lỗi: giữa, cách đáy 2.5rem, trên mọi trang.
+    if Portal.error != "": Toast {
+        text: Portal.error;
+        x: (root.width - self.width) / 2;
+        y: root.height - self.height - 2.5rem;
+        dismissed => { Portal.error = ""; }
+    }
+
+    // 6 px quanh mép; ẩn khi phóng to.
+    property <length> edge: 6px;
+    if !root.maximized: Rectangle {
+        ResizeEdge { x: root.edge; y: 0; width: parent.width - 2 * root.edge; height: root.edge; direction: 1; mouse-cursor: ns-resize; resize(d) => { root.resize-window(d); } }
+        ResizeEdge { x: root.edge; y: parent.height - root.edge; width: parent.width - 2 * root.edge; height: root.edge; direction: 4; mouse-cursor: ns-resize; resize(d) => { root.resize-window(d); } }
+        ResizeEdge { x: 0; y: root.edge; width: root.edge; height: parent.height - 2 * root.edge; direction: 7; mouse-cursor: ew-resize; resize(d) => { root.resize-window(d); } }
+        ResizeEdge { x: parent.width - root.edge; y: root.edge; width: root.edge; height: parent.height - 2 * root.edge; direction: 0; mouse-cursor: ew-resize; resize(d) => { root.resize-window(d); } }
+        ResizeEdge { x: 0; y: 0; width: root.edge; height: root.edge; direction: 3; mouse-cursor: nwse-resize; resize(d) => { root.resize-window(d); } }
+        ResizeEdge { x: parent.width - root.edge; y: 0; width: root.edge; height: root.edge; direction: 2; mouse-cursor: nesw-resize; resize(d) => { root.resize-window(d); } }
+        ResizeEdge { x: 0; y: parent.height - root.edge; width: root.edge; height: root.edge; direction: 6; mouse-cursor: nesw-resize; resize(d) => { root.resize-window(d); } }
+        ResizeEdge { x: parent.width - root.edge; y: parent.height - root.edge; width: root.edge; height: root.edge; direction: 5; mouse-cursor: nwse-resize; resize(d) => { root.resize-window(d); } }
+    }
+}

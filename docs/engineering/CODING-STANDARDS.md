@@ -10,13 +10,11 @@
 - Provider adapter không import `platform::windows`; capability-first.
 - Mọi public trait/struct có docs ngắn giải thích invariant.
 
-## 2. TypeScript / Vue
+## 2. Slint UI
 
-- Strict TS (`strict: true`, `noUncheckedIndexedAccess`), ESLint + Prettier.
-- Pinia store chỉ giữ UI state; không gọi Tauri trực tiếp trong component — dùng `lib/ipc.ts`.
-- DTO type sinh/hand-maintain theo `API-CONTRACTS.md`; thay đổi field phải sửa docs cùng PR.
-- Event listener đăng ký trong `onMounted`, hủy trong `onUnmounted`.
-- Không dùng `any`; lỗi IPC luôn render qua `AppErrorDto`.
+- Logic hiển thị (câu lỗi, nhãn, lọc) đặt trong `view_model.rs` kèm unit test.
+- Callback Slint đi qua `ui_bridge/` → `services` (hàm async nhận `&AppState`); kết quả về luồng UI bằng `Weak::upgrade_in_event_loop`.
+- Mọi chữ hiển thị bằng tiếng Việt; lỗi luôn hiện qua `Toast` (giữa, cách đáy 2.5rem, tự tắt sau 5 giây) với câu từ `view_model`. Mật khẩu không lưu, không log.
 
 ## 3. Naming
 
@@ -25,8 +23,6 @@
 | DB table/column | `snake_case` |
 | Rust type/trait | `PascalCase`; enum variant `UpperCamelCase` |
 | Rust function/field | `snake_case` |
-| Tauri command | `domain.action` (VD `scanner.startScan`) |
-| Event | `domain://event` (VD `update://progress`) |
 | Error code | `E-<DOMAIN>-<NNN>` |
 | Test id | `TC-<MODULE>-<NNN>` / `US-<number>` / `AC-<number>` |
 

@@ -1,0 +1,609 @@
+use i_slint_backend_testing::{AccessibleRole, ElementHandle};
+use portable_software_hub_lib::{
+    application::portal::PortalView,
+    config::ThemeMode,
+    error::AppErrorDto,
+    ui_bridge::{
+        apps::{wire_with, OpFuture, PortalOps},
+        settings::{apply_saved_roots, wire_manifest},
+        shell::wire as wire_shell,
+    },
+    Admin, AppWindow, Portal, ProductItem, SettingsData, Theme,
+};
+use slint::{Brush, ComponentHandle, Model, ModelRc, SharedString, VecModel};
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc, Mutex,
+};
+
+fn app() -> AppWindow {
+    i_slint_backend_testing::init_no_event_loop();
+    let app = AppWindow::new().unwrap();
+    // Các trang chỉ hiện sau khi đăng nhập.
+    app.global::<Portal>().set_signed_in(true);
+    app
+}
+
+fn signed_out_app() -> AppWindow {
+    let app = app();
+    app.global::<Portal>().set_signed_in(false);
+    app
+}
+
+#[test]
+fn nav_has_four_pages_with_labels() {
+    let app = app();
+    for label in ["Trang chủ", "Ứng dụng", "Cài đặt", "Giới thiệu"] {
+        let tabs: Vec<_> = ElementHandle::find_by_accessible_label(&app, label)
+            .filter(|e| e.accessible_role() == Some(AccessibleRole::Tab))
+            .collect();
+        assert_eq!(tabs.len(), 1, "nav item {label}");
+    }
+}
+
+#[test]
+fn theme_switch_fades_background() {
+    // Chạy thời gian theo từng frame như event loop thật (Timer kích hoạt mỗi 16ms).
+    let frames = |ms: u64| {
+        for _ in 0..ms / 16 {
+            i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(16));
+        }
+    };
+    let app = app();
+    let theme = app.global::<Theme>();
+    theme.set_mode(1);
+    frames(1000);
+    let light = slint::Color::from_rgb_u8(0xFF, 0xF6, 0xEC);
+    let dark = slint::Color::from_rgb_u8(0x1C, 0x1D, 0x21);
+    assert_eq!(theme.get_bg(), light);
+    theme.set_mode(2);
+    frames(150);
+    let mid = theme.get_bg();
+    assert!(
+        mid != light && mid != dark,
+        "giữa chừng phải là màu trung gian: {mid:?}"
+    );
+    frames(500);
+    assert_eq!(theme.get_bg(), dark);
+}
+
+#[test]
+fn opaque_glass_without_blur() {
+    let app = app();
+    let theme = app.global::<Theme>();
+    theme.set_blur_supported(false);
+    assert_eq!(
+        theme.get_glass_fill(),
+        Brush::SolidColor(theme.get_glass_fill_opaque())
+    );
+    theme.set_blur_supported(true);
+    assert_ne!(
+        theme.get_glass_fill(),
+        Brush::SolidColor(theme.get_glass_fill_opaque())
+    );
+}
+
+/// Đếm số lần mỗi thao tác được gọi (lúc gọi, đồng bộ). Thao tác chưa giả lập thì
+/// không bao giờ xong, để kết quả không quay về event loop của test khác.
+#[derive(Default)]
+struct MockPortal {
+    logins: AtomicUsize,
+    activations: AtomicUsize,
+    installs: AtomicUsize,
+    refreshes: AtomicUsize,
+    last_password: Mutex<String>,
+}
+
+fn pending<T: Send + 'static>() -> OpFuture<T> {
+    Box::pin(std::future::pending())
+}
+
+impl PortalOps for MockPortal {
+    fn status(&self) -> OpFuture<PortalView> {
+        pending()
+    }
+    fn login(&self, _account_id: String, password: String) -> OpFuture<PortalView> {
+        self.logins.fetch_add(1, Ordering::SeqCst);
+        *self.last_password.lock().unwrap() = password;
+        pending()
+    }
+    fn activate(
+        &self,
+        _account_id: String,
+        _key: String,
+        password: String,
+    ) -> OpFuture<PortalView> {
+        self.activations.fetch_add(1, Ordering::SeqCst);
+        *self.last_password.lock().unwrap() = password;
+        pending()
+    }
+    fn logout(&self) -> OpFuture<PortalView> {
+        pending()
+    }
+    fn refresh(&self) -> OpFuture<PortalView> {
+        self.refreshes.fetch_add(1, Ordering::SeqCst);
+        Box::pin(std::future::ready(Err(AppErrorDto {
+            code: "PORTAL_NETWORK_UNAVAILABLE".into(),
+            message: "offline".into(),
+            retryable: true,
+            details: None,
+        })))
+    }
+    fn install(&self, _product_id: String) -> OpFuture<PortalView> {
+        self.installs.fetch_add(1, Ordering::SeqCst);
+        pending()
+    }
+    fn uninstall(&self, _product_id: String) -> OpFuture<PortalView> {
+        pending()
+    }
+    fn open(&self, _product_id: String) -> OpFuture<()> {
+        pending()
+    }
+}
+
+fn wired(app: &AppWindow) -> (tokio::runtime::Runtime, Arc<MockPortal>) {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let mock = Arc::new(MockPortal::default());
+    wire_with(app, rt.handle(), mock.clone());
+    (rt, mock)
+}
+
+#[test]
+fn apps_ignores_second_install_while_busy() {
+    let app = app();
+    let (_rt, mock) = wired(&app);
+    let portal = app.global::<Portal>();
+    portal.invoke_install("so-cai".into());
+    portal.invoke_install("so-cai".into());
+    assert_eq!(mock.installs.load(Ordering::SeqCst), 1);
+    assert!(portal.get_busy());
+}
+
+#[test]
+fn password_cleared_after_submit() {
+    let app = signed_out_app();
+    let (_rt, mock) = wired(&app);
+    let portal = app.global::<Portal>();
+    let field = ElementHandle::find_by_accessible_label(&app, "Mật khẩu")
+        .next()
+        .expect("password field");
+    field.set_accessible_value("bí-mật");
+    assert_eq!(portal.get_password(), "bí-mật");
+
+    portal.invoke_login("acc".into(), portal.get_password());
+
+    assert_eq!(portal.get_password(), "");
+    assert_eq!(mock.logins.load(Ordering::SeqCst), 1);
+    assert_eq!(*mock.last_password.lock().unwrap(), "bí-mật");
+}
+
+// Test duy nhất trong tệp có event loop (proxy của Slint là toàn cục theo tiến trình),
+// để kết quả async quay về qua `upgrade_in_event_loop` như khi chạy thật.
+#[test]
+fn refresh_offline_keeps_view_without_error() {
+    i_slint_backend_testing::init_integration_test_with_mock_time();
+    let app = AppWindow::new().unwrap();
+    let (_rt, mock) = wired(&app);
+    let portal = app.global::<Portal>();
+    portal.set_signed_in(true);
+    let item = ProductItem {
+        id: "so-cai".into(),
+        name: "Sổ Cái".into(),
+        primary: "open".into(),
+        ..Default::default()
+    };
+    portal.set_products(ModelRc::new(VecModel::from(vec![item.clone()])));
+
+    portal.invoke_refresh();
+    assert!(portal.get_busy());
+    run_until(&app, |app| !app.global::<Portal>().get_busy());
+
+    assert_eq!(mock.refreshes.load(Ordering::SeqCst), 1);
+    assert_eq!(portal.get_error(), SharedString::new());
+    let products: Vec<ProductItem> = portal.get_products().iter().collect();
+    assert_eq!(products, vec![item]);
+    assert!(portal.get_signed_in());
+}
+
+#[test]
+fn close_is_blocked_while_portal_busy() {
+    let app = app();
+    let path = std::env::temp_dir().join(format!("psh-close-{}.toml", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    wire_shell(&app, ThemeMode::System, path.clone());
+    let portal = app.global::<Portal>();
+    portal.set_busy(true);
+
+    app.invoke_close_window();
+
+    // Không lưu cửa sổ nghĩa là không đi tới bước thoát.
+    assert!(!path.exists());
+    assert_eq!(portal.get_error(), "Đang xử lý, hãy chờ xong rồi đóng.");
+}
+
+/// Chạy event loop của testing backend tới khi `done` đúng.
+fn run_until(app: &AppWindow, done: fn(&AppWindow) -> bool) {
+    fn poll(weak: slint::Weak<AppWindow>, done: fn(&AppWindow) -> bool) {
+        slint::invoke_from_event_loop(move || match weak.upgrade() {
+            Some(app) if !done(&app) => poll(weak, done),
+            _ => slint::quit_event_loop().unwrap(),
+        })
+        .unwrap();
+    }
+    poll(app.as_weak(), done);
+    slint::run_event_loop().unwrap();
+}
+
+fn has_label(app: &AppWindow, label: &str) -> bool {
+    ElementHandle::find_by_accessible_label(app, label)
+        .next()
+        .is_some()
+}
+
+#[test]
+fn home_hides_empty_sections() {
+    let app = app();
+    app.set_page(0);
+    assert!(!has_label(&app, "Có bản cập nhật"));
+    assert!(!has_label(&app, "Đã cài"));
+
+    let portal = app.global::<Portal>();
+    portal.set_update_count(1);
+    portal.set_products(ModelRc::new(VecModel::from(vec![ProductItem {
+        id: "so-cai".into(),
+        name: "Sổ Cái".into(),
+        primary: "update".into(),
+        ..Default::default()
+    }])));
+    assert!(has_label(&app, "Có bản cập nhật"));
+    assert!(!has_label(&app, "Đã cài"));
+}
+
+#[test]
+fn typing_on_home_switches_to_apps() {
+    let app = app();
+    app.set_page(0);
+    app.set_query("so cai".into());
+    // `changed` chạy khi Slint cập nhật timer/hoạt ảnh.
+    slint::platform::update_timers_and_animations();
+    assert_eq!(app.get_page(), 1);
+}
+
+#[test]
+fn about_page_shows_about_slint() {
+    let app = app();
+    app.set_page(2);
+    assert_eq!(
+        ElementHandle::find_by_element_type_name(&app, "AboutSlint").count(),
+        0
+    );
+    app.set_page(3);
+    assert_eq!(
+        ElementHandle::find_by_element_type_name(&app, "AboutSlint").count(),
+        1
+    );
+    assert!(has_label(&app, "#MadeWithSlint"));
+}
+
+#[test]
+fn invalid_manifest_reports_code() {
+    let app = app();
+    wire_manifest(&app, |_| {
+        panic!("invalid JSON must not reach the validator")
+    });
+    let data = app.global::<SettingsData>();
+    data.invoke_validate_manifest("{".into());
+    assert_eq!(data.get_manifest_state(), "invalid");
+    assert!(data.get_message().contains("E-PROV-003"));
+}
+
+#[test]
+fn saved_roots_stay_after_save_and_errors_keep_reason() {
+    let app = app();
+    let data = app.global::<SettingsData>();
+    let saved: Vec<SharedString> = ["C:\\A", "C:\\B", "C:\\C", "C:\\D", "C:\\E", "C:\\F"]
+        .map(SharedString::from)
+        .to_vec();
+    apply_saved_roots(&app, saved.clone(), Ok(()));
+    assert_eq!(data.get_roots().iter().collect::<Vec<_>>(), saved);
+    assert_eq!(data.get_message(), "Đã lưu.");
+
+    let reason = "Storage root phải là đường dẫn tuyệt đối.";
+    apply_saved_roots(
+        &app,
+        Vec::new(),
+        Err(AppErrorDto {
+            code: "E-STORAGE".into(),
+            message: reason.into(),
+            retryable: false,
+            details: None,
+        }),
+    );
+    assert!(data.get_message().contains(reason));
+    assert_eq!(data.get_roots().row_count(), 6);
+}
+
+#[test]
+fn error_shows_as_toast_on_any_page_and_clears_after_five_seconds() {
+    let app = app();
+    let portal = app.global::<Portal>();
+    app.set_page(2);
+    portal.set_error("Không kết nối được máy chủ cấp phép.".into());
+    let toasts = || {
+        ElementHandle::find_by_accessible_label(&app, "Không kết nối được máy chủ cấp phép.")
+            .count()
+    };
+    assert_eq!(toasts(), 1);
+
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(4_000));
+    assert_ne!(portal.get_error(), SharedString::new());
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(1_100));
+    assert_eq!(portal.get_error(), SharedString::new());
+    assert_eq!(toasts(), 0);
+}
+
+#[test]
+fn theme_tabs_have_labels_and_follow_mode() {
+    let app = app();
+    app.set_page(2);
+    app.global::<Theme>().set_mode(2);
+    let selected = |label: &str| {
+        ElementHandle::find_by_accessible_label(&app, label)
+            .find(|e| e.accessible_role() == Some(AccessibleRole::Tab))
+            .unwrap_or_else(|| panic!("no tab {label}"))
+            .accessible_item_selected()
+    };
+    assert_eq!(selected("Theo hệ thống"), Some(false));
+    assert_eq!(selected("Ice-cream"), Some(false));
+    assert_eq!(selected("Charcoal"), Some(true));
+}
+
+#[test]
+fn tile_opens_detail_and_back_or_page_change_closes_it() {
+    let app = app();
+    let portal = app.global::<Portal>();
+    portal.set_signed_in(true);
+    portal.set_products(ModelRc::new(VecModel::from(vec![ProductItem {
+        id: "so-cai".into(),
+        name: "Sổ Cái".into(),
+        installed: "0.2.0".into(),
+        latest: "0.2.0".into(),
+        primary: "open".into(),
+        can_uninstall: true,
+        location: r"C:\Apps\So Cai".into(),
+        ..Default::default()
+    }])));
+    app.set_page(1);
+    // Cho `changed page` chạy trước khi mở chi tiết.
+    slint::platform::update_timers_and_animations();
+    let back_button = || {
+        ElementHandle::find_by_accessible_label(&app, "Tất cả ứng dụng")
+            .next()
+            .is_some()
+    };
+    assert!(!back_button());
+
+    ElementHandle::find_by_accessible_label(&app, "Sổ Cái")
+        .find(|e| e.accessible_role() == Some(AccessibleRole::Groupbox))
+        .expect("tile")
+        .invoke_accessible_default_action();
+    assert_eq!(portal.get_detail_id(), "so-cai");
+    assert!(back_button());
+    // Trượt từ phải sang trái: lúc đầu lệch 48px, xong hiệu ứng thì về chỗ.
+    let back_x = || {
+        ElementHandle::find_by_accessible_label(&app, "Tất cả ứng dụng")
+            .next()
+            .unwrap()
+            .absolute_position()
+            .x
+    };
+    let start = back_x();
+    // Một bước để timer bật hiệu ứng, một bước để hiệu ứng chạy xong.
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(20));
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(300));
+    assert!(
+        (start - back_x() - 48.0).abs() < 0.5,
+        "{start} -> {}",
+        back_x()
+    );
+    assert!(has_label(&app, r"C:\Apps\So Cai"));
+    assert!(has_label(&app, "Gỡ"));
+
+    ElementHandle::find_by_accessible_label(&app, "Tất cả ứng dụng")
+        .next()
+        .unwrap()
+        .invoke_accessible_default_action();
+    assert_eq!(portal.get_detail_id(), "");
+
+    portal.set_detail_id("so-cai".into());
+    app.set_page(2);
+    slint::platform::update_timers_and_animations();
+    assert_eq!(portal.get_detail_id(), "");
+}
+
+#[test]
+fn tile_buttons_share_the_version_row_inside_the_card() {
+    let app = app();
+    let portal = app.global::<Portal>();
+    portal.set_signed_in(true);
+    portal.set_products(ModelRc::new(VecModel::from(vec![ProductItem {
+        id: "so-cai".into(),
+        name: "Sổ Cái".into(),
+        primary: "update".into(),
+        secondary_open: true,
+        ..Default::default()
+    }])));
+    portal.set_update_count(1);
+    // Trang chủ (hàng "Có bản cập nhật") và trang Ứng dụng dùng cùng thẻ.
+    for page in [0, 1] {
+        app.set_page(page);
+        slint::platform::update_timers_and_animations();
+        let tile = ElementHandle::find_by_accessible_label(&app, "Sổ Cái")
+            .find(|e| e.accessible_role() == Some(AccessibleRole::Groupbox))
+            .expect("tile");
+        let (pos, size) = (tile.absolute_position(), tile.size());
+        assert_eq!((size.width, size.height), (240.0, 200.0), "page {page}");
+        let mut rows = Vec::new();
+        for label in ["Mở", "Cập nhật lên "] {
+            let button = ElementHandle::find_by_accessible_label(&app, label)
+                .next()
+                .unwrap_or_else(|| panic!("no button {label}"));
+            let (b, bs) = (button.absolute_position(), button.size());
+            // Dưới thumbnail (padding 16 + 96), trong khung thẻ (trừ padding 16).
+            assert!(b.y >= pos.y + 16.0 + 96.0, "page {page} {label}");
+            assert!(
+                b.y + bs.height <= pos.y + size.height - 16.0 + 0.5,
+                "page {page} {label}"
+            );
+            assert!(
+                b.x + bs.width <= pos.x + size.width - 16.0 + 0.5,
+                "page {page} {label}"
+            );
+            rows.push(b.y + bs.height / 2.0);
+        }
+        assert!((rows[0] - rows[1]).abs() < 0.5, "page {page}: {rows:?}");
+    }
+}
+
+#[test]
+fn home_tile_opens_detail_on_apps_page() {
+    let app = app();
+    let portal = app.global::<Portal>();
+    portal.set_signed_in(true);
+    portal.set_products(ModelRc::new(VecModel::from(vec![ProductItem {
+        id: "so-cai".into(),
+        name: "Sổ Cái".into(),
+        primary: "open".into(),
+        ..Default::default()
+    }])));
+    portal.set_open_count(1);
+    app.set_page(0);
+    slint::platform::update_timers_and_animations();
+
+    ElementHandle::find_by_accessible_label(&app, "Sổ Cái")
+        .find(|e| e.accessible_role() == Some(AccessibleRole::Groupbox))
+        .expect("home tile")
+        .invoke_accessible_default_action();
+    // `changed page` chạy ở lần cập nhật kế tiếp và không được xóa chi tiết vừa mở.
+    slint::platform::update_timers_and_animations();
+    assert_eq!(app.get_page(), 1);
+    assert_eq!(portal.get_detail_id(), "so-cai");
+}
+
+#[test]
+fn signed_out_shows_only_the_sign_in_screen() {
+    let app = signed_out_app();
+    assert!(has_label(&app, "Đăng nhập"));
+    assert!(!has_label(&app, "Trang chủ"));
+    assert!(!has_label(&app, "Cài đặt"));
+
+    app.global::<Portal>().set_signed_in(true);
+    assert!(has_label(&app, "Trang chủ"));
+    assert!(!has_label(&app, "Mật khẩu"));
+}
+
+#[test]
+fn startup_sync_screen_hides_sign_in_and_pages() {
+    let app = signed_out_app();
+    let portal = app.global::<Portal>();
+    portal.set_loading(true);
+    assert!(has_label(&app, "Đang đồng bộ"));
+    assert!(!has_label(&app, "Mật khẩu"));
+    assert!(!has_label(&app, "Trang chủ"));
+
+    // Đồng bộ xong, đã đăng nhập: vào thẳng app, không qua form đăng nhập.
+    portal.set_signed_in(true);
+    portal.set_loading(false);
+    assert!(!has_label(&app, "Đang đồng bộ"));
+    assert!(has_label(&app, "Trang chủ"));
+}
+
+#[test]
+fn issued_key_is_cleared_when_the_session_changes() {
+    let app = app();
+    let (_rt, _mock) = wired(&app);
+    let (portal, admin) = (app.global::<Portal>(), app.global::<Admin>());
+    let show = || {
+        admin.set_issued_key("ABCD-EFGH-IJKL-MNOP".into());
+        admin.set_issued_for("oanh".into());
+    };
+
+    show();
+    portal.invoke_logout();
+    assert_eq!(admin.get_issued_key(), "");
+    assert_eq!(admin.get_issued_for(), "");
+
+    // Mock không trả kết quả nên trang vẫn khóa; mở khóa để lần bấm sau không bị bỏ qua.
+    portal.set_busy(false);
+    show();
+    portal.invoke_login("acc".into(), "mật-khẩu".into());
+    assert_eq!(admin.get_issued_key(), "");
+
+    portal.set_busy(false);
+    show();
+    portal.invoke_activate("acc".into(), "ABCD".into(), "mật-khẩu-mới".into());
+    assert_eq!(admin.get_issued_key(), "");
+}
+
+#[test]
+fn activation_sends_new_password_and_clears_it() {
+    let app = signed_out_app();
+    let (_rt, mock) = wired(&app);
+    let portal = app.global::<Portal>();
+    ElementHandle::find_by_accessible_label(&app, "Kích hoạt bằng key")
+        .next()
+        .expect("switch to activation")
+        .invoke_accessible_default_action();
+    assert!(has_label(&app, "Key kích hoạt"));
+    portal.set_new_password("mật-khẩu-mới".into());
+
+    portal.invoke_activate("acc".into(), "ABCD-EFGH".into(), portal.get_new_password());
+
+    assert_eq!(portal.get_new_password(), "");
+    assert_eq!(mock.activations.load(Ordering::SeqCst), 1);
+    assert_eq!(*mock.last_password.lock().unwrap(), "mật-khẩu-mới");
+}
+
+#[test]
+fn admin_page_only_for_admins_and_shows_sections_by_permission() {
+    let app = app();
+    let portal = app.global::<Portal>();
+    assert!(!has_label(&app, "Quản trị"));
+
+    portal.set_can_manage_accounts(true);
+    assert!(has_label(&app, "Quản trị"));
+    app.set_page(4);
+    assert!(has_label(&app, "Tài khoản"));
+    assert!(!has_label(&app, "Sản phẩm"));
+
+    portal.set_can_manage_products(true);
+    assert!(has_label(&app, "Sản phẩm"));
+}
+
+#[test]
+fn home_button_fits_its_text_and_sits_mid_panel() {
+    let app = app();
+    app.window().set_size(slint::PhysicalSize::new(1400, 800));
+    app.set_page(0);
+    let button = ElementHandle::find_by_accessible_label(&app, "Mở Ứng dụng")
+        .find(|e| e.accessible_role() == Some(AccessibleRole::Button))
+        .expect("home button");
+    let size = button.size();
+    assert!(size.width < 200.0, "button stretched to {}px", size.width);
+    assert!(size.width > 100.0, "button too tight: {}px", size.width);
+}
+
+#[test]
+fn toast_is_as_tall_as_its_text_not_the_window() {
+    let app = app();
+    app.window().set_size(slint::PhysicalSize::new(1200, 800));
+    app.global::<Portal>()
+        .set_error("Không kết nối được máy chủ cấp phép.".into());
+    let toast =
+        ElementHandle::find_by_accessible_label(&app, "Không kết nối được máy chủ cấp phép.")
+            .find(|e| e.accessible_role() == Some(AccessibleRole::Text))
+            .expect("toast");
+    let size = toast.size();
+    assert!(size.height < 100.0, "toast {}px tall", size.height);
+    assert!(size.width <= 520.0);
+}

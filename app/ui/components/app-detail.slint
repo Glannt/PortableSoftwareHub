@@ -1,0 +1,206 @@
+import { Theme } from "../theme.slint";
+import { GlassPanel } from "glass-panel.slint";
+import { PillButton } from "button.slint";
+import { ProductItem } from "app-tile.slint";
+
+// Một dòng nhãn: giá trị trong bảng thông tin.
+component InfoRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> value;
+    spacing: 16px;
+
+    Text {
+        text: root.label;
+        width: 160px;
+        color: Theme.text-muted;
+        font-size: 13px;
+    }
+
+    Text {
+        text: root.value != "" ? root.value : "—";
+        color: Theme.text;
+        font-size: 13px;
+        wrap: word-wrap;
+        horizontal-stretch: 1;
+    }
+}
+
+// Trang chi tiết một ứng dụng: ảnh lớn, tên, nút thao tác, bảng thông tin.
+// Mở ra: trượt từ phải sang trái và hiện dần. Bọc trong Rectangle vì vị trí con của layout
+// do layout cha đặt, không animate được.
+export component AppDetail inherits Rectangle {
+    in property <ProductItem> item;
+    in property <bool> busy;
+    callback back();
+    callback install(string);
+    callback open(string);
+    callback uninstall(string);
+    // Đang hỏi xác nhận gỡ.
+    property <bool> confirming;
+
+    // Hiệu ứng tự tính theo đồng hồ khung hình từ lúc mở. `animate` của Slint chỉ chạy khi giá trị
+    // cũ đã được vẽ; khung đầu của bản debug chậm hơn timer nên trang hiện ngay, không trượt.
+    property <duration> opened-at;
+    property <bool> settled;
+    // 0 → 1 theo ease-out cubic; `settled` thì ngừng đọc animation-tick() để không vẽ lại mãi.
+    property <float> progress: root.settled ? 1 : 1 - Math.pow(1 - Math.clamp((animation-tick() - root.opened-at) / 260ms, 0, 1), 3);
+    init => { self.opened-at = animation-tick(); }
+    Timer { interval: 300ms; running: !root.settled; triggered => { root.settled = true; } }
+
+    min-height: content.min-height;
+    preferred-height: content.preferred-height;
+    clip: true;
+
+    content := VerticalLayout {
+        x: 48px * (1 - root.progress);
+        width: root.width;
+        opacity: root.progress;
+        spacing: 20px;
+        alignment: start;
+
+        HorizontalLayout {
+            alignment: start;
+
+            PillButton {
+                icon: @image-url("../icons/arrow-left.svg");
+                text: "Tất cả ứng dụng";
+                primary: false;
+                clicked => { root.back(); }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 24px;
+            alignment: start;
+
+            Rectangle {
+                width: 128px;
+                height: 128px;
+                border-radius: 24px;
+                // Cắt icon theo góc bo.
+                clip: true;
+                background: root.item.icon.width > 0 ? transparent : Theme.tile-hues[root.item.hue];
+
+                if root.item.icon.width > 0: Image {
+                    source: root.item.icon;
+                    width: 128px;
+                    height: 128px;
+                    image-fit: contain;
+                    accessible-role: none;
+                }
+
+                if root.item.icon.width == 0: Text {
+                    text: root.item.initials;
+                    color: #3A2E2A;
+                    font-size: 44px;
+                    font-weight: 700;
+                    accessible-role: none;
+                }
+            }
+
+            VerticalLayout {
+                spacing: 8px;
+                alignment: center;
+
+                Text {
+                    text: root.item.name;
+                    color: Theme.text;
+                    font-size: 26px;
+                    font-weight: 700;
+                    accessible-role: text;
+                }
+
+                Text {
+                    text: root.busy ? "Đang xử lý…"
+                        : root.item.installed == "" ? "Chưa cài trên máy này"
+                        : root.item.primary == "update" ? "Có bản mới \{root.item.latest}"
+                        : "Đã cài, bản mới nhất";
+                    color: Theme.text-muted;
+                    font-size: 13px;
+                }
+
+                if !root.confirming: HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+
+                    if root.item.primary == "update": PillButton {
+                        icon: @image-url("../icons/circle-arrow-up.svg");
+                        text: "Cập nhật lên \{root.item.latest}";
+                        enabled: !root.busy;
+                        clicked => { root.install(root.item.id); }
+                    }
+
+                    if root.item.primary == "install": PillButton {
+                        icon: @image-url("../icons/download.svg");
+                        text: "Cài";
+                        enabled: !root.busy;
+                        clicked => { root.install(root.item.id); }
+                    }
+
+                    if root.item.primary == "open" || root.item.secondary-open: PillButton {
+                        icon: @image-url("../icons/external-link.svg");
+                        text: "Mở";
+                        primary: root.item.primary == "open";
+                        enabled: !root.busy;
+                        clicked => { root.open(root.item.id); }
+                    }
+
+                    if root.item.can-uninstall: PillButton {
+                        icon: @image-url("../icons/trash-2.svg");
+                        text: "Gỡ";
+                        primary: false;
+                        enabled: !root.busy;
+                        clicked => { root.confirming = true; }
+                    }
+                }
+
+                // Hỏi lại trước khi gỡ: gỡ xóa app khỏi máy, không hoàn tác được từ Hub.
+                if root.confirming: HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+
+                    Text {
+                        text: "Gỡ \{root.item.name} khỏi máy? Dữ liệu của app có thể bị xóa theo.";
+                        color: Theme.text;
+                        font-size: 13px;
+                        vertical-alignment: center;
+                    }
+
+                    PillButton {
+                        text: "Hủy";
+                        primary: false;
+                        clicked => { root.confirming = false; }
+                    }
+
+                    PillButton {
+                        text: "Gỡ";
+                        enabled: !root.busy;
+                        clicked => {
+                            root.confirming = false;
+                            root.uninstall(root.item.id);
+                        }
+                    }
+                }
+            }
+        }
+
+        GlassPanel {
+            VerticalLayout {
+                padding: 20px;
+                spacing: 12px;
+
+                Text {
+                    text: "Thông tin";
+                    color: Theme.text;
+                    font-size: 16px;
+                    font-weight: 600;
+                }
+
+                InfoRow { label: "Phiên bản đã cài"; value: root.item.installed; }
+                InfoRow { label: "Phiên bản mới nhất"; value: root.item.latest; }
+                InfoRow { label: "Thư mục cài đặt"; value: root.item.location; }
+                InfoRow { label: "Mã sản phẩm"; value: root.item.id; }
+            }
+        }
+    }
+}

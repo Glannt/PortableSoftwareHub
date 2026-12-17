@@ -1,9 +1,8 @@
-node_modules/
-dist/
 target/
 .DS_Store
 *.log
 .env
 .env.local
-src-tauri/gen/
 coverage/
+node_modules/
+dist/

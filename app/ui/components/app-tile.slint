@@ -1,0 +1,208 @@
+import { Theme } from "../theme.slint";
+import { IconButton, PillButton } from "button.slint";
+
+export struct ProductItem {
+    id: string,
+    name: string,
+    initials: string,
+    hue: int,
+    // Icon của tệp chạy đã cài; rỗng (width 0) thì dùng chữ viết tắt trên ô màu.
+    icon: image,
+    installed: string,
+    latest: string,
+    // "install" | "update" | "open" | "" (không có nút)
+    primary: string,
+    secondary-open: bool,
+    can-uninstall: bool,
+    // Thư mục chứa tệp chạy đã cài; rỗng khi chưa cài.
+    location: string,
+}
+
+// Thẻ ứng dụng 240×200: thumbnail, tên, rồi phiên bản và nút thao tác cùng một hàng; nút gỡ góc trên phải.
+export component AppTile inherits Rectangle {
+    in property <ProductItem> item;
+    in property <bool> busy;
+    callback install(string);
+    callback open(string);
+    callback uninstall(string);
+    // Bấm vào thẻ (ngoài các nút): mở trang chi tiết.
+    callback show-detail(string);
+    // Đang hỏi xác nhận gỡ.
+    property <bool> confirming;
+
+    width: 240px;
+    height: 200px;
+    border-radius: 12px;
+    background: touch.has-hover ? Theme.glass-fill : transparent;
+    border-width: 1px;
+    border-color: Theme.glass-border;
+    accessible-role: groupbox;
+    accessible-label: item.name;
+    accessible-action-default => { root.show-detail(root.item.id); }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.show-detail(root.item.id); }
+    }
+
+    VerticalLayout {
+        padding: 16px;
+        spacing: 8px;
+        alignment: start;
+
+        Rectangle {
+            width: 96px;
+            height: 96px;
+            border-radius: 16px;
+            // Cắt icon theo góc bo.
+            clip: true;
+            background: root.item.icon.width > 0 ? transparent : Theme.tile-hues[root.item.hue];
+
+            if root.item.icon.width > 0: Image {
+                source: root.item.icon;
+                width: 96px;
+                height: 96px;
+                image-fit: contain;
+                accessible-role: none;
+            }
+
+            if root.item.icon.width == 0: Text {
+                text: root.item.initials;
+                color: #3A2E2A;
+                font-size: 32px;
+                font-weight: 700;
+                accessible-role: none;
+            }
+        }
+
+        Text {
+            text: root.item.name;
+            color: Theme.text;
+            font-size: 14px;
+            font-weight: 600;
+            // Một dòng: thẻ cao cố định, tên dài xem ở trang chi tiết.
+            overflow: elide;
+            accessible-role: none;
+        }
+
+        // Dòng dưới: phiên bản trái, nút thao tác phải, cùng một hàng.
+        HorizontalLayout {
+            spacing: 6px;
+            height: 30px;
+
+            Text {
+                text: root.item.installed != ""
+                    ? (root.item.primary == "update" ? "Đã cài \{root.item.installed} · Mới \{root.item.latest}" : "Đã cài \{root.item.installed}")
+                    : (root.item.latest != "" ? "Mới \{root.item.latest}" : "");
+                color: Theme.text-muted;
+                font-size: 12px;
+                overflow: elide;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                accessible-role: none;
+            }
+
+            if root.item.primary == "update": IconButton {
+                icon: @image-url("../icons/circle-arrow-up.svg");
+                icon-size: 18px;
+                label: "Cập nhật lên \{root.item.latest}";
+                width: 30px;
+                height: 30px;
+                border-radius: 15px;
+                enabled: !root.busy;
+                base-background: Theme.accent;
+                icon-color: Theme.accent-text;
+                hover-background: Theme.accent.darker(10%);
+                hover-icon-color: Theme.accent-text;
+                clicked => { root.install(root.item.id); }
+            }
+
+            if root.item.primary == "install": PillButton {
+                compact: true;
+                icon: @image-url("../icons/download.svg");
+                text: "Cài";
+                enabled: !root.busy;
+                clicked => { root.install(root.item.id); }
+            }
+
+            if root.item.primary == "open" || root.item.secondary-open: PillButton {
+                compact: true;
+                icon: @image-url("../icons/external-link.svg");
+                text: "Mở";
+                // Nút chính khi không có bản cập nhật; cạnh nút Cập nhật thì là nút phụ.
+                primary: root.item.primary == "open";
+                enabled: !root.busy;
+                clicked => { root.open(root.item.id); }
+            }
+        }
+    }
+
+    if root.item.can-uninstall && !root.confirming: IconButton {
+        x: parent.width - self.width - 8px;
+        y: 8px;
+        width: 28px;
+        height: 28px;
+        icon: @image-url("../icons/trash-2.svg");
+        icon-size: 15px;
+        label: "Gỡ \{root.item.name}";
+        enabled: !root.busy;
+        hover-background: #C42B1C;
+        hover-icon-color: #FFFFFF;
+        clicked => { root.confirming = true; }
+    }
+
+    // Hỏi lại trước khi gỡ: gỡ xóa app khỏi máy, không hoàn tác được từ Hub.
+    if root.confirming: Rectangle {
+        border-radius: root.border-radius;
+        background: Theme.glass-fill-opaque;
+        border-width: 1px;
+        border-color: Theme.glass-border;
+
+        TouchArea { }
+
+        VerticalLayout {
+            padding: 16px;
+            spacing: 12px;
+            alignment: center;
+
+            Text {
+                text: "Gỡ \{root.item.name} khỏi máy?";
+                color: Theme.text;
+                font-size: 14px;
+                font-weight: 600;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+            }
+
+            Text {
+                text: "Dữ liệu của app có thể bị xóa theo.";
+                color: Theme.text-muted;
+                font-size: 12px;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+            }
+
+            HorizontalLayout {
+                alignment: center;
+                spacing: 8px;
+
+                PillButton {
+                    compact: true;
+                    text: "Hủy";
+                    primary: false;
+                    clicked => { root.confirming = false; }
+                }
+
+                PillButton {
+                    compact: true;
+                    text: "Gỡ";
+                    enabled: !root.busy;
+                    clicked => {
+                        root.confirming = false;
+                        root.uninstall(root.item.id);
+                    }
+                }
+            }
+        }
+    }
+}

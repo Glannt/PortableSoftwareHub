@@ -1,0 +1,65 @@
+import { Theme } from "../theme.slint";
+
+// Công tắc bật/tắt có nhãn. Không tự đổi `checked`: phát `toggled` để Rust quyết định và đặt lại.
+export component Toggle inherits HorizontalLayout {
+    in property <string> text;
+    in property <string> hint;
+    in property <bool> checked;
+    in property <bool> enabled: true;
+    callback toggled(bool);
+
+    spacing: 12px;
+    alignment: start;
+
+    track := Rectangle {
+        width: 40px;
+        height: 22px;
+        y: 2px;
+        border-radius: self.height / 2;
+        background: root.checked ? Theme.accent : Theme.glass-fill;
+        border-width: 1px;
+        border-color: root.checked ? Theme.accent : Theme.text-muted;
+        opacity: root.enabled ? 1 : 0.5;
+        accessible-role: switch;
+        accessible-label: root.text;
+        accessible-checkable: true;
+        accessible-checked: root.checked;
+        accessible-enabled: root.enabled;
+        accessible-action-default => { if (root.enabled) { root.toggled(!root.checked); } }
+
+        Rectangle {
+            x: root.checked ? parent.width - self.width - 3px : 3px;
+            width: 16px;
+            height: 16px;
+            border-radius: 8px;
+            background: root.checked ? Theme.accent-text : Theme.text-muted;
+            animate x { duration: 120ms; }
+        }
+
+        TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: root.enabled ? pointer : default;
+            clicked => { root.toggled(!root.checked); }
+        }
+    }
+
+    VerticalLayout {
+        spacing: 2px;
+
+        Text {
+            text: root.text;
+            color: Theme.text;
+            font-size: 13px;
+            wrap: word-wrap;
+            accessible-role: none;
+        }
+
+        if root.hint != "": Text {
+            text: root.hint;
+            color: Theme.text-muted;
+            font-size: 12px;
+            wrap: word-wrap;
+            accessible-role: none;
+        }
+    }
+}
