@@ -78,16 +78,19 @@ export component SignInPage inherits Rectangle {
                 wrap: word-wrap;
             }
 
-            HorizontalLayout {
-                alignment: space-between;
+            // Mỗi nút một hàng, rộng hết form.
+            VerticalLayout {
+                spacing: 8px;
 
                 if !root.activating: PillButton {
+                    horizontal-stretch: 1;
                     text: Portal.busy ? "Đang đăng nhập…" : "Đăng nhập";
                     enabled: !Portal.busy && account.text != "" && Portal.password != "";
                     clicked => { Portal.login(account.text, Portal.password); }
                 }
 
                 if root.activating: PillButton {
+                    horizontal-stretch: 1;
                     text: Portal.busy ? "Đang kích hoạt…" : "Kích hoạt";
                     enabled: !Portal.busy && account.text != "" && key.text != "" && root.new-password-ok;
                     clicked => {
@@ -98,6 +101,7 @@ export component SignInPage inherits Rectangle {
                 }
 
                 PillButton {
+                    horizontal-stretch: 1;
                     text: root.activating ? "Quay lại đăng nhập" : "Kích hoạt bằng key";
                     primary: false;
                     enabled: !Portal.busy;

@@ -1,12 +1,16 @@
 import { Theme } from "../theme.slint";
+import { IconButton } from "button.slint";
 
-// Ô nhập có nhãn phía trên.
+// Ô nhập có nhãn phía trên. Ô mật khẩu có nút con mắt để hiện/ẩn.
 export component TextField inherits VerticalLayout {
     in property <string> label;
     in-out property <string> text;
     in property <InputType> input-type: InputType.text;
     in property <bool> enabled: true;
     callback accepted();
+
+    property <bool> is-password: root.input-type == InputType.password;
+    property <bool> revealed;
 
     spacing: 4px;
 
@@ -26,11 +30,12 @@ export component TextField inherits VerticalLayout {
 
         HorizontalLayout {
             padding-left: 10px;
-            padding-right: 10px;
+            padding-right: root.is-password ? 2px : 10px;
+            alignment: stretch;
 
             input := TextInput {
                 text <=> root.text;
-                input-type: root.input-type;
+                input-type: root.is-password && root.revealed ? InputType.text : root.input-type;
                 enabled: root.enabled;
                 single-line: true;
                 vertical-alignment: center;
@@ -38,6 +43,20 @@ export component TextField inherits VerticalLayout {
                 font-size: 13px;
                 accessible-label: root.label;
                 accepted => { root.accepted(); }
+            }
+
+            if root.is-password: VerticalLayout {
+                alignment: center;
+
+                IconButton {
+                    width: 30px;
+                    height: 28px;
+                    icon: root.revealed ? @image-url("../icons/eye-off.svg") : @image-url("../icons/eye.svg");
+                    label: root.revealed ? "Ẩn mật khẩu" : "Hiện mật khẩu";
+                    icon-color: Theme.text-muted;
+                    enabled: root.enabled;
+                    clicked => { root.revealed = !root.revealed; }
+                }
             }
         }
     }
