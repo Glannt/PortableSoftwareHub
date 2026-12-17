@@ -8,7 +8,7 @@ use portable_software_hub_lib::{
         settings::{apply_saved_roots, wire_manifest},
         shell::wire as wire_shell,
     },
-    AppWindow, Portal, ProductItem, SettingsData, Theme,
+    Admin, AppWindow, Portal, ProductItem, SettingsData, Theme,
 };
 use slint::{Brush, ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::sync::{
@@ -516,6 +516,33 @@ fn startup_sync_screen_hides_sign_in_and_pages() {
     portal.set_loading(false);
     assert!(!has_label(&app, "Đang đồng bộ"));
     assert!(has_label(&app, "Trang chủ"));
+}
+
+#[test]
+fn issued_key_is_cleared_when_the_session_changes() {
+    let app = app();
+    let (_rt, _mock) = wired(&app);
+    let (portal, admin) = (app.global::<Portal>(), app.global::<Admin>());
+    let show = || {
+        admin.set_issued_key("ABCD-EFGH-IJKL-MNOP".into());
+        admin.set_issued_for("oanh".into());
+    };
+
+    show();
+    portal.invoke_logout();
+    assert_eq!(admin.get_issued_key(), "");
+    assert_eq!(admin.get_issued_for(), "");
+
+    // Mock không trả kết quả nên trang vẫn khóa; mở khóa để lần bấm sau không bị bỏ qua.
+    portal.set_busy(false);
+    show();
+    portal.invoke_login("acc".into(), "mật-khẩu".into());
+    assert_eq!(admin.get_issued_key(), "");
+
+    portal.set_busy(false);
+    show();
+    portal.invoke_activate("acc".into(), "ABCD".into(), "mật-khẩu-mới".into());
+    assert_eq!(admin.get_issued_key(), "");
 }
 
 #[test]

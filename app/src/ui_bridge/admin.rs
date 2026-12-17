@@ -199,6 +199,15 @@ fn show_key(w: &AppWindow, id: &str, a: admin::Activation) {
     admin.set_issued_expires(view_model::format_expiry(&a.expires_at).into());
 }
 
+/// Bỏ key vừa cấp khỏi màn hình. Gọi khi bấm "Đã gửi, ẩn key" và khi phiên đổi
+/// (đăng nhập, kích hoạt, đăng xuất): key không được lọt sang phiên của người khác.
+pub(super) fn clear_issued_key(w: &AppWindow) {
+    let admin = w.global::<Admin>();
+    admin.set_issued_key("".into());
+    admin.set_issued_for("".into());
+    admin.set_issued_expires("".into());
+}
+
 pub fn wire(window: &AppWindow, rt: &Handle, state: &AppState) {
     let admin = window.global::<Admin>();
     let cache: Shared = Arc::default();
@@ -394,10 +403,7 @@ pub fn wire(window: &AppWindow, rt: &Handle, state: &AppState) {
         let weak = window.as_weak();
         move || {
             if let Some(w) = weak.upgrade() {
-                let a = w.global::<Admin>();
-                a.set_issued_key("".into());
-                a.set_issued_for("".into());
-                a.set_issued_expires("".into());
+                clear_issued_key(&w);
             }
         }
     });

@@ -1,6 +1,6 @@
 //! Trang Ứng dụng: đăng nhập portal, danh sách sản phẩm, Cài / Cập nhật / Mở / Gỡ, Làm mới, Đăng xuất.
 
-use super::run_async;
+use super::{admin::clear_issued_key, run_async};
 use crate::{
     application::portal::{self, PortalView, ProductView},
     error::CommandResult,
@@ -152,6 +152,7 @@ pub fn wire_with(window: &AppWindow, rt: &Handle, ops: Arc<dyn PortalOps>) -> Pr
             }
             // Mật khẩu chỉ đi qua tham số; xóa khỏi ô nhập trước khi gửi, thành công hay không.
             w.global::<Portal>().set_password("".into());
+            clear_issued_key(&w);
             let products = products.clone();
             run_async(
                 &rt,
@@ -175,6 +176,7 @@ pub fn wire_with(window: &AppWindow, rt: &Handle, ops: Arc<dyn PortalOps>) -> Pr
             let portal = w.global::<Portal>();
             portal.set_password("".into());
             portal.set_new_password("".into());
+            clear_issued_key(&w);
             let products = products.clone();
             run_async(
                 &rt,
@@ -223,6 +225,7 @@ pub fn wire_with(window: &AppWindow, rt: &Handle, ops: Arc<dyn PortalOps>) -> Pr
             if !begin(&w) {
                 return;
             }
+            clear_issued_key(&w);
             let products = products.clone();
             run_async(&rt, weak.clone(), ops.logout(), move |w, r| {
                 apply_view(w, &products, r)
