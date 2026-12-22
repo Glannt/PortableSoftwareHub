@@ -4,6 +4,7 @@ use crate::{
     domain::{
         analytics::{TopApplicationDto, UsageStatsDto},
         provider::{ProviderDescriptor, ProviderGrantRequest},
+        time::now_millis,
     },
     error::{AppError, CommandResult, PortalError},
     infrastructure::portal_http::{ReqwestPortalHttp, DOC_TIMEOUT},
@@ -118,14 +119,28 @@ async fn portal_host(state: &AppState) -> portal::WindowsHost {
 async fn portal_view(state: &AppState) -> CommandResult<portal::PortalView> {
     let root = portal::root_key()?;
     let host = portal_host(state).await;
-    Ok(portal::view(
+    let mut view = portal::view(
         &state.pool,
         &root,
         chrono::Utc::now(),
         &host,
         &state.portal_latest,
     )
-    .await?)
+    .await?;
+    // Lỗi lưu thông báo không được làm hỏng danh sách app.
+    match portal::sync_notifications(&state.pool, &view, now_millis()).await {
+        Ok(list) => view.notifications = list,
+        Err(e) => tracing::warn!(code = e.code(), "notification sync failed"),
+    }
+    Ok(view)
+}
+
+/// Đánh dấu đã đọc các cặp (id sản phẩm, phiên bản).
+pub async fn notifications_mark_read(
+    state: &AppState,
+    keys: Vec<(String, String)>,
+) -> CommandResult<()> {
+    Ok(portal::mark_notifications_read(&state.pool, &keys, now_millis()).await?)
 }
 
 pub async fn portal_status(state: &AppState) -> CommandResult<portal::PortalView> {

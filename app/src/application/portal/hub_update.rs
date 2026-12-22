@@ -22,7 +22,7 @@ use std::{collections::HashMap, path::Path};
 pub const HUB_PRODUCT_ID: &str = "portable-software-hub";
 /// Tên khóa Uninstall do `installer/hub.nsi` ghi.
 const HUB_UNINSTALL_NAME: &str = "PortableSoftwareHub";
-const CURRENT: &str = env!("CARGO_PKG_VERSION");
+pub(super) const CURRENT: &str = env!("CARGO_PKG_VERSION");
 const STAGING_DIR: &str = "hub-update";
 
 /// Bản Hub mới hơn bản đang chạy.
@@ -49,7 +49,7 @@ fn parse_version(version: &str) -> Option<[u64; 3]> {
 }
 
 /// Chống quay lui: manifest cũ vẫn có chữ ký hợp lệ, nên chỉ nhận bản mới hơn hẳn.
-fn is_newer(candidate: &str, current: &str) -> bool {
+pub(super) fn is_newer(candidate: &str, current: &str) -> bool {
     parse_version(candidate)
         .zip(parse_version(current))
         .is_some_and(|(new, old)| new > old)
@@ -95,7 +95,7 @@ pub async fn clean_hub_staging(staging_root: &Path) {
 }
 
 /// Tải, kiểm và chạy bộ cài Hub. `Ok` nghĩa là bộ cài đang chờ: người gọi phải thoát Hub.
-/// Không cần phiên: dải báo hiện cả ở màn hình đăng nhập.
+/// Không cần phiên: chuông thông báo có cả ở màn hình đăng nhập.
 pub async fn update_hub(
     pool: &SqlitePool,
     http: &impl PortalHttp,
@@ -141,7 +141,7 @@ async fn update_inner(
     }
     let manifest = fetch_manifest(http, &product).await?;
     meta["to"] = json!(manifest.version);
-    // Kiểm lại: manifest có thể đã đổi từ lúc dải báo hiện lên.
+    // Kiểm lại: manifest có thể đã đổi từ lúc báo cho người dùng.
     let asset = hub_asset(&manifest)
         .filter(|_| is_newer(&manifest.version, CURRENT))
         .ok_or_else(|| PortalError::DocumentInvalid("không phải bản Hub mới hơn".into()))?;

@@ -1,0 +1,99 @@
+import { Theme } from "../theme.slint";
+import { GlassPanel } from "../components/glass-panel.slint";
+import { PillButton } from "../components/button.slint";
+import { AppThumb } from "../components/app-tile.slint";
+import { InfoRow } from "../components/app-detail.slint";
+import { NoticeUpdateButton } from "../components/notification-bell.slint";
+import { Portal } from "apps.slint";
+
+// Chi tiết một thông báo cập nhật (`Portal.notice-id`, `notice-version`). Lấy từ danh sách nên trạng
+// thái tự đổi sau khi cài.
+export component NotificationPage inherits VerticalLayout {
+    callback back();
+    spacing: 20px;
+    alignment: start;
+
+    HorizontalLayout {
+        alignment: start;
+
+        PillButton {
+            icon: @image-url("../icons/arrow-left.svg");
+            text: "Quay lại";
+            primary: false;
+            clicked => { root.back(); }
+        }
+    }
+
+    VerticalLayout {
+        for notice in Portal.notifications: VerticalLayout {
+            if notice.app.id == Portal.notice-id && notice.version == Portal.notice-version: VerticalLayout {
+                spacing: 20px;
+
+                HorizontalLayout {
+                    spacing: 24px;
+
+                    if notice.hub: Image {
+                        source: Theme.dark ? @image-url("../icons/app-dark.svg") : @image-url("../icons/app.svg");
+                        width: 96px;
+                        height: 96px;
+                        image-fit: contain;
+                        accessible-role: none;
+                    }
+
+                    if !notice.hub: AppThumb { item: notice.app; }
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 8px;
+                        alignment: center;
+
+                        Text {
+                            text: notice.app.name;
+                            color: Theme.text;
+                            font-size: 26px;
+                            font-weight: 700;
+                            overflow: elide;
+                        }
+
+                        Text {
+                            text: "Có bản \{notice.version}";
+                            color: Theme.text-muted;
+                            font-size: 13px;
+                            overflow: elide;
+                        }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+
+                            if notice.can-update: NoticeUpdateButton { notice: notice; }
+
+                            if notice.hub: PillButton {
+                                icon: @image-url("../icons/external-link.svg");
+                                text: "Xem ghi chú phát hành";
+                                primary: false;
+                                clicked => {
+                                    if (!Platform.open-url("https://github.com/Glannt/PortableSoftwareHub/releases/tag/v\{notice.version}")) {
+                                        Portal.error = "Không mở được trình duyệt. Hãy vào github.com/Glannt/PortableSoftwareHub để xem ghi chú phát hành.";
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                GlassPanel {
+                    VerticalLayout {
+                        padding: 20px;
+                        spacing: 12px;
+
+                        InfoRow { label: "Trạng thái"; value: notice.status; }
+                        InfoRow { label: "Phiên bản đã cài"; value: notice.installed; }
+                        InfoRow { label: "Phiên bản mới"; value: notice.version; }
+                        InfoRow { label: "Phát hiện lúc"; value: notice.time; }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -100,8 +100,9 @@ Events đã emit: `scan://progress`, `scan://completed`, `scan://cancelled`, `sc
 
 ## 6a. Hub tự cập nhật (ADR-0012) — `IN_REVIEW`
 
-- Code: `application/portal/hub_update.rs`, `AppHost::run_detached`, dải báo trong `app.slint`, `/RELAUNCH` trong `installer/hub.nsi`, `scripts/sign-release.ps1`.
-- Tắt cho tới khi danh mục có mục `portable-software-hub` (thêm lúc nào: `RELEASE-PROCESS.md` §4).
+- Code: `application/portal/hub_update.rs`, `AppHost::run_detached`, `/RELAUNCH` trong `installer/hub.nsi`, `scripts/sign-release.ps1`.
+- Thông báo: `application/portal/notifications.rs`, bảng `notifications` (migration `0011`, giữ 50 dòng mới nhất), chuông `ui/components/notification-bell.slint` (hai tab Chưa đọc/Đã đọc) và trang chi tiết `ui/pages/notification.slint`. Báo cả Hub lẫn app; lỗi lưu thông báo chỉ ghi log. Chưa có thông báo của Windows.
+- Tự cập nhật tắt cho tới khi danh mục có mục `portable-software-hub` (thêm lúc nào: `RELEASE-PROCESS.md` §4).
 - Phần `/RELAUNCH` của bộ cài chỉ được kiểm bằng `scripts/test-installer.ps1` trên CI. Chưa thử trọn vòng tải, thoát, cài, mở lại với một release thật.
 
 ## 6b. Portal first-party (CR-020: PSH-100, PSH-101) — `IN_REVIEW`

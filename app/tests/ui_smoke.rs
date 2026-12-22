@@ -10,7 +10,7 @@ use portable_software_hub_lib::{
         settings::{apply_saved_roots, wire_manifest},
         shell::wire as wire_shell,
     },
-    Admin, AppWindow, Portal, ProductItem, SettingsData, Theme,
+    Admin, AppWindow, NotificationItem, Portal, ProductItem, SettingsData, Theme,
 };
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::sync::{
@@ -78,6 +78,26 @@ fn close_button_fits_the_narrowest_window() {
         .expect("close button");
     let right = close.absolute_position().x + close.size().width;
     assert!(right <= 900.0, "nút Đóng kết thúc ở {right}px");
+    let search = ElementHandle::find_by_element_type_name(&app, "SearchBox")
+        .next()
+        .expect("search box");
+    let (left, width) = (search.absolute_position().x, search.size().width);
+    let centre = left + width / 2.0;
+    assert!(
+        (centre - 450.0).abs() <= 8.0,
+        "ô tìm kiếm ở giữa {centre}px"
+    );
+    // Cụm nút bên phải (Làm mới, chuông, tài khoản) không đè lên ô tìm kiếm.
+    let refresh = ElementHandle::find_by_accessible_label(&app, "Làm mới")
+        .map(|e| e.absolute_position())
+        .find(|p| p.y < 48.0)
+        .expect("refresh button");
+    assert!(left + width <= refresh.x, "{} {}", left + width, refresh.x);
+    let bell = ElementHandle::find_by_accessible_label(&app, "Thông báo")
+        .next()
+        .expect("bell");
+    assert!(bell.absolute_position().x >= refresh.x + 46.0);
+    assert!(bell.absolute_position().x + bell.size().width < close.absolute_position().x);
 }
 
 #[test]
@@ -101,6 +121,7 @@ struct MockPortal {
     /// `update_hub` báo lỗi ngay thay vì không bao giờ xong.
     hub_update_fails: AtomicBool,
     last_password: Mutex<String>,
+    marked_read: Mutex<Vec<(String, String)>>,
 }
 
 fn pending<T: Send + 'static>() -> OpFuture<T> {
@@ -158,6 +179,10 @@ impl PortalOps for MockPortal {
                 details: None,
             })));
         }
+        pending()
+    }
+    fn mark_read(&self, keys: Vec<(String, String)>) -> OpFuture<()> {
+        self.marked_read.lock().unwrap().extend(keys);
         pending()
     }
 }
@@ -228,7 +253,8 @@ fn async_results_come_back_through_the_event_loop() {
     // Cập nhật Hub lỗi: mở khóa cả Portal lẫn Admin và báo lỗi.
     mock.hub_update_fails.store(true, Ordering::SeqCst);
     let admin = app.global::<Admin>();
-    portal.set_hub_version("9.9.9".into());
+    show_notices(&app, vec![hub_notice()]);
+    click(&app, "Thông báo, 1 chưa đọc");
     click(&app, "Cập nhật và mở lại");
     assert!(portal.get_busy() && admin.get_busy());
     run_until(&app, |app| !app.global::<Admin>().get_busy());
@@ -651,36 +677,221 @@ fn click(app: &AppWindow, label: &str) {
         .invoke_accessible_default_action();
 }
 
-#[test]
-fn hub_update_bar_shows_on_every_page_and_fits_the_narrowest_window() {
-    let app = signed_out_app();
-    app.window().set_size(slint::LogicalSize::new(900.0, 600.0));
-    let portal = app.global::<Portal>();
-    let bar = "Có bản 9.9.9 của Hub";
-    assert!(!has_label(&app, "Cập nhật và mở lại"));
+fn hub_notice() -> NotificationItem {
+    NotificationItem {
+        app: ProductItem {
+            id: "portable-software-hub".into(),
+            name: "Portable Software Hub".into(),
+            ..Default::default()
+        },
+        hub: true,
+        version: "9.9.9".into(),
+        installed: "0.1.3".into(),
+        time: "22/12/2026 09:00".into(),
+        status: "Có thể cập nhật".into(),
+        read: false,
+        can_update: true,
+    }
+}
 
-    portal.set_hub_version("9.9.9".into());
+fn app_notice(id: &str, name: &str, read: bool) -> NotificationItem {
+    NotificationItem {
+        app: ProductItem {
+            id: id.into(),
+            name: name.into(),
+            initials: "SC".into(),
+            ..Default::default()
+        },
+        hub: false,
+        version: "2.0.0".into(),
+        read,
+        ..hub_notice()
+    }
+}
+
+fn show_notices(app: &AppWindow, items: Vec<NotificationItem>) {
+    let portal = app.global::<Portal>();
+    portal.set_unread_count(items.iter().filter(|n| !n.read).count() as i32);
+    portal.set_notifications(ModelRc::new(VecModel::from(items)));
+}
+
+fn select_tab(app: &AppWindow, label: &str) {
+    ElementHandle::find_by_accessible_label(app, label)
+        .find(|e| e.accessible_role() == Some(AccessibleRole::Tab))
+        .unwrap_or_else(|| panic!("no tab {label}"))
+        .invoke_accessible_default_action();
+}
+
+fn key(id: &str, version: &str) -> (String, String) {
+    (id.into(), version.into())
+}
+
+#[test]
+fn bell_is_on_every_screen_but_the_startup_sync_and_counts_unread_only() {
+    let app = signed_out_app();
+    let portal = app.global::<Portal>();
+    let bell = "Thông báo, 2 chưa đọc";
+    show_notices(
+        &app,
+        vec![
+            hub_notice(),
+            app_notice("so-cai", "Sổ Cái", false),
+            app_notice("kho", "Kho", true),
+        ],
+    );
+    assert!(has_label(&app, bell) && has_label(&app, "Đăng nhập"));
+    // Ô số trên chuông; nội dung không có nhãn riêng vì nhãn của chuông đã đọc số.
+    let badges = || ElementHandle::find_by_element_id(&app, "NotificationBell::number").count();
+    assert_eq!(badges(), 1);
     portal.set_loading(true);
-    assert!(!has_label(&app, bar), "chưa hiện khi đang đồng bộ");
+    assert!(!has_label(&app, bell));
     portal.set_loading(false);
-    assert!(has_label(&app, bar) && has_label(&app, "Đăng nhập"));
     portal.set_signed_in(true);
     for page in 0..5 {
         app.set_page(page);
-        assert!(has_label(&app, bar), "page {page}");
-        let button = ElementHandle::find_by_accessible_label(&app, "Cập nhật và mở lại")
-            .next()
-            .expect("update button");
-        let (pos, size) = (button.absolute_position(), button.size());
-        assert!(pos.x + size.width <= 900.0, "page {page}: {pos:?} {size:?}");
-        assert!(
-            pos.y + size.height <= 110.0,
-            "page {page}: {pos:?} {size:?}"
-        );
+        assert!(has_label(&app, bell), "page {page}");
     }
+    portal.set_unread_count(0);
+    assert!(has_label(&app, "Thông báo"));
+    assert_eq!(badges(), 0);
+}
 
-    portal.set_hub_version("".into());
-    assert!(!has_label(&app, "Cập nhật và mở lại"));
+#[test]
+fn bell_popup_splits_unread_and_read_and_opening_it_marks_nothing() {
+    let app = app();
+    app.window().set_size(slint::LogicalSize::new(900.0, 600.0));
+    let (_rt, mock) = wired(&app);
+    let long = "Phần mềm quản lý kho và bán hàng có cái tên rất dài không vừa một dòng";
+    let mut old = app_notice("kho", long, true);
+    old.can_update = false;
+    let mut items = vec![hub_notice(), app_notice("so-cai", "Sổ Cái", false), old];
+    show_notices(&app, items.clone());
+    click(&app, "Thông báo, 2 chưa đọc");
+    assert!(has_label(&app, "Portable Software Hub 9.9.9"));
+    assert!(has_label(&app, "Sổ Cái 2.0.0"));
+    assert!(!has_label(&app, &format!("{long} 2.0.0")));
+
+    // Tên dài không đẩy nút ra ngoài khung 320 px.
+    select_tab(&app, "Đã đọc");
+    assert!(!has_label(&app, "Sổ Cái 2.0.0") && has_label(&app, &format!("{long} 2.0.0")));
+    assert!(!has_label(&app, "Đánh dấu tất cả đã đọc"));
+    let row = ElementHandle::find_by_accessible_label(&app, &format!("{long} 2.0.0"))
+        .next()
+        .unwrap();
+    assert!(row.size().width <= 320.0, "{:?}", row.size());
+    assert!(
+        !has_label(&app, "Cập nhật"),
+        "hết hiệu lực thì không có nút"
+    );
+    assert!(mock.marked_read.lock().unwrap().is_empty());
+
+    // Làm mới thay cả danh sách khi đang mở: vẫn mở, đúng tab, có nội dung mới.
+    items.push(app_notice("moi", "App mới", true));
+    show_notices(&app, items);
+    assert!(has_label(&app, "App mới 2.0.0"));
+
+    select_tab(&app, "Chưa đọc (2)");
+    click(&app, "Đánh dấu tất cả đã đọc");
+    assert_eq!(
+        *mock.marked_read.lock().unwrap(),
+        [
+            key("portable-software-hub", "9.9.9"),
+            key("so-cai", "2.0.0")
+        ]
+    );
+    assert!(has_label(&app, "Không có thông báo mới."));
+    assert_eq!(app.global::<Portal>().get_unread_count(), 0);
+
+    show_notices(&app, vec![]);
+    select_tab(&app, "Đã đọc");
+    assert!(has_label(&app, "Chưa có thông báo nào đã đọc."));
+}
+
+#[test]
+fn many_notifications_scroll_inside_the_smallest_window() {
+    let app = app();
+    app.window().set_size(slint::LogicalSize::new(900.0, 600.0));
+    let items = (0..50).map(|i| app_notice(&i.to_string(), "Sổ Cái", false));
+    show_notices(&app, items.collect());
+    click(&app, "Thông báo, 50 chưa đọc");
+    let button = ElementHandle::find_by_accessible_label(&app, "Đánh dấu tất cả đã đọc")
+        .next()
+        .unwrap();
+    let bottom = button.absolute_position().y + button.size().height;
+    assert!(bottom <= 600.0, "{bottom}");
+}
+
+#[test]
+fn app_update_from_the_bell_installs_and_marks_read() {
+    let app = app();
+    let (_rt, mock) = wired(&app);
+    show_notices(&app, vec![app_notice("so-cai", "Sổ Cái", false)]);
+    click(&app, "Thông báo, 1 chưa đọc");
+    click(&app, "Cập nhật");
+    assert_eq!(mock.installs.load(Ordering::SeqCst), 1);
+    assert_eq!(*mock.marked_read.lock().unwrap(), [key("so-cai", "2.0.0")]);
+    assert!(app.global::<Portal>().get_busy());
+    // Đang bận: nút mờ, bấm nữa không cài lần hai.
+    select_tab(&app, "Đã đọc");
+    let button = ElementHandle::find_by_accessible_label(&app, "Cập nhật")
+        .next()
+        .unwrap();
+    assert_eq!(button.accessible_enabled(), Some(false));
+    button.invoke_accessible_default_action();
+    assert_eq!(mock.installs.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn detail_marks_read_and_back_returns_to_the_previous_page() {
+    let app = app();
+    app.window().set_size(slint::LogicalSize::new(900.0, 600.0));
+    let (_rt, mock) = wired(&app);
+    let portal = app.global::<Portal>();
+    let long = "Phần mềm quản lý kho và bán hàng có cái tên rất dài không vừa một dòng nào cả";
+    show_notices(&app, vec![app_notice("so-cai", long, false)]);
+    app.set_page(2);
+    click(&app, "Thông báo, 1 chưa đọc");
+    click(&app, "Xem chi tiết");
+
+    assert_eq!(app.get_page(), 5);
+    assert!(!has_label(&app, "Xem chi tiết"), "popover đã đóng");
+    assert_eq!(*mock.marked_read.lock().unwrap(), [key("so-cai", "2.0.0")]);
+    assert_eq!(portal.get_unread_count(), 0);
+    for text in ["Có thể cập nhật", "0.1.3", "2.0.0", "22/12/2026 09:00"] {
+        assert!(has_label(&app, text), "{text}");
+    }
+    assert!(!has_label(&app, "Xem ghi chú phát hành"), "chỉ Hub mới có");
+    let name = ElementHandle::find_by_accessible_label(&app, long)
+        .next()
+        .unwrap();
+    let right = name.absolute_position().x + name.size().width;
+    assert!(right <= 900.0, "tên dài phải cắt bớt: {right}");
+    let button = ElementHandle::find_by_accessible_label(&app, "Cập nhật")
+        .next()
+        .unwrap();
+    assert!(button.absolute_position().y + button.size().height <= 600.0);
+
+    // Mở thông báo khác ngay từ trang chi tiết: quay lại vẫn về trang ban đầu.
+    show_notices(&app, vec![hub_notice()]);
+    click(&app, "Thông báo, 1 chưa đọc");
+    click(&app, "Xem chi tiết");
+    click(&app, "Quay lại");
+    assert_eq!(app.get_page(), 2);
+}
+
+#[test]
+fn hub_detail_works_on_the_sign_in_screen() {
+    let app = signed_out_app();
+    app.window().set_size(slint::LogicalSize::new(900.0, 600.0));
+    let (_rt, _mock) = wired(&app);
+    show_notices(&app, vec![hub_notice()]);
+    click(&app, "Thông báo, 1 chưa đọc");
+    click(&app, "Xem chi tiết");
+    assert!(has_label(&app, "Xem ghi chú phát hành"));
+    assert!(has_label(&app, "Cập nhật và mở lại"));
+    assert!(!has_label(&app, "Đăng nhập") && !has_label(&app, "Trang chủ"));
+    click(&app, "Quay lại");
+    assert!(has_label(&app, "Đăng nhập"));
 }
 
 #[test]
@@ -689,7 +900,9 @@ fn hub_update_runs_once_and_locks_portal_and_admin() {
     let (_rt, mock) = wired(&app);
     let (portal, admin) = (app.global::<Portal>(), app.global::<Admin>());
     let updates = || mock.hub_updates.load(Ordering::SeqCst);
-    portal.set_hub_version("9.9.9".into());
+    show_notices(&app, vec![hub_notice()]);
+    click(&app, "Thông báo, 1 chưa đọc");
+    select_tab(&app, "Chưa đọc (1)");
 
     portal.set_busy(true);
     portal.invoke_update_hub();
@@ -707,6 +920,8 @@ fn hub_update_runs_once_and_locks_portal_and_admin() {
     assert!(!portal.get_busy());
     admin.set_issued_key("".into());
 
+    // Lần bấm đầu đã đánh dấu đã đọc.
+    select_tab(&app, "Đã đọc");
     click(&app, "Cập nhật và mở lại");
     portal.invoke_update_hub();
     assert_eq!(updates(), 1);
@@ -726,8 +941,9 @@ fn portable_hub_opens_the_download_page_instead_of_updating() {
     let app = AppWindow::new().unwrap();
     let (_rt, mock) = wired(&app);
     let portal = app.global::<Portal>();
-    portal.set_hub_version("9.9.9".into());
     portal.set_hub_portable(true);
+    show_notices(&app, vec![hub_notice()]);
+    click(&app, "Thông báo, 1 chưa đọc");
     click(&app, "Tải bản mới");
     assert_eq!(mock.hub_updates.load(Ordering::SeqCst), 0);
     assert_eq!(
@@ -736,6 +952,14 @@ fn portable_hub_opens_the_download_page_instead_of_updating() {
     );
     assert_eq!(portal.get_error(), "");
     assert!(!portal.get_busy());
+
+    select_tab(&app, "Đã đọc");
+    click(&app, "Xem chi tiết");
+    click(&app, "Xem ghi chú phát hành");
+    assert_eq!(
+        opened.borrow().as_deref(),
+        Some("https://github.com/Glannt/PortableSoftwareHub/releases/tag/v9.9.9")
+    );
 }
 
 #[test]
@@ -773,28 +997,24 @@ fn hub_quits_only_after_the_setup_has_started() {
 }
 
 #[test]
-fn activation_form_stays_reachable_under_the_hub_update_bar() {
+fn activation_form_stays_reachable_in_the_smallest_window() {
     let app = signed_out_app();
     app.window().set_size(slint::LogicalSize::new(900.0, 600.0));
     let portal = app.global::<Portal>();
-    portal.set_hub_version("9.9.9".into());
     click(&app, "Kích hoạt bằng key");
     // Chưa nhập lại mật khẩu mới: có thêm dòng nhắc, form cao nhất.
     portal.set_new_password("mật-khẩu".into());
 
-    // [dải báo, form]: mép trên và mép dưới.
-    let edges = || -> Vec<(f32, f32)> {
-        ElementHandle::find_by_element_type_name(&app, "GlassPanel")
-            .map(|e| {
-                let top = e.absolute_position().y;
-                (top, top + e.size().height)
-            })
-            .collect()
+    // Mép trên và mép dưới của form.
+    let edges = || {
+        let form = ElementHandle::find_by_element_type_name(&app, "GlassPanel")
+            .next()
+            .expect("form");
+        let top = form.absolute_position().y;
+        (top, top + form.size().height)
     };
     let start = edges();
-    assert_eq!(start.len(), 2);
-    let bar_bottom = start[0].1;
-    assert!(start[1].0 >= bar_bottom, "đầu form bị che: {start:?}");
+    assert!(start.0 >= 48.0, "đầu form bị che: {start:?}");
 
     app.window()
         .dispatch_event(slint::platform::WindowEvent::PointerScrolled {
@@ -804,13 +1024,12 @@ fn activation_form_stays_reachable_under_the_hub_update_bar() {
         });
     i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(1_000));
     let end = edges();
-    assert!(end[1].1 <= 600.0, "cuộn hết vẫn mất cuối form: {end:?}");
+    assert!(end.1 <= 600.0, "cuộn hết vẫn mất cuối form: {end:?}");
 
-    // Không có dải báo và cửa sổ đủ cao: form nằm giữa như cũ.
-    portal.set_hub_version("".into());
+    // Cửa sổ đủ cao: form nằm giữa.
     app.window().set_size(slint::LogicalSize::new(900.0, 900.0));
     i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(1_000));
-    let (top, bottom) = edges()[0];
+    let (top, bottom) = edges();
     assert!(
         (top - 48.0 - (900.0 - bottom)).abs() < 1.0,
         "{top} {bottom}"

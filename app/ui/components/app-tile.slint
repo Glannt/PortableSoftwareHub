@@ -18,6 +18,33 @@ export struct ProductItem {
     location: string,
 }
 
+// Ảnh 96 px của app: icon của tệp chạy, chưa có thì chữ viết tắt trên ô màu.
+export component AppThumb inherits Rectangle {
+    in property <ProductItem> item;
+    width: 96px;
+    height: 96px;
+    border-radius: 16px;
+    // Cắt icon theo góc bo.
+    clip: true;
+    background: root.item.icon.width > 0 ? transparent : Theme.tile-hues[root.item.hue];
+
+    if root.item.icon.width > 0: Image {
+        source: root.item.icon;
+        width: 96px;
+        height: 96px;
+        image-fit: contain;
+        accessible-role: none;
+    }
+
+    if root.item.icon.width == 0: Text {
+        text: root.item.initials;
+        color: #3A2E2A;
+        font-size: 32px;
+        font-weight: 700;
+        accessible-role: none;
+    }
+}
+
 // Thẻ ứng dụng 240×200: thumbnail, tên, rồi phiên bản và nút thao tác cùng một hàng; nút gỡ góc trên phải.
 export component AppTile inherits Rectangle {
     in property <ProductItem> item;
@@ -50,30 +77,7 @@ export component AppTile inherits Rectangle {
         spacing: 8px;
         alignment: start;
 
-        Rectangle {
-            width: 96px;
-            height: 96px;
-            border-radius: 16px;
-            // Cắt icon theo góc bo.
-            clip: true;
-            background: root.item.icon.width > 0 ? transparent : Theme.tile-hues[root.item.hue];
-
-            if root.item.icon.width > 0: Image {
-                source: root.item.icon;
-                width: 96px;
-                height: 96px;
-                image-fit: contain;
-                accessible-role: none;
-            }
-
-            if root.item.icon.width == 0: Text {
-                text: root.item.initials;
-                color: #3A2E2A;
-                font-size: 32px;
-                font-weight: 700;
-                accessible-role: none;
-            }
-        }
+        AppThumb { item: root.item; }
 
         Text {
             text: root.item.name;

@@ -1,0 +1,205 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { IconButton, PillButton } from "button.slint";
+import { PopupPanel } from "popup-panel.slint";
+import { Portal, NotificationItem } from "../pages/apps.slint";
+import { Admin } from "../pages/admin.slint";
+
+// Nút cập nhật của một thông báo; bấm là đã đọc. Hub bản portable thì chỉ mở trang tải.
+export component NoticeUpdateButton inherits PillButton {
+    in property <NotificationItem> notice;
+
+    text: !root.notice.hub ? "Cập nhật" : Portal.hub-updating ? "Đang tải…" : Portal.hub-portable ? "Tải bản mới" : "Cập nhật và mở lại";
+    enabled: root.notice.hub
+        ? Portal.hub-portable || (!Portal.busy && !Admin.busy)
+        : !Portal.busy;
+    clicked => {
+        Portal.mark-read(root.notice.app.id, root.notice.version);
+        if (!root.notice.hub) {
+            Portal.install(root.notice.app.id);
+        } else if (!Portal.hub-portable) {
+            Portal.update-hub();
+        } else if (!Platform.open-url("https://github.com/Glannt/PortableSoftwareHub/releases/latest")) {
+            Portal.error = "Không mở được trình duyệt. Hãy vào github.com/Glannt/PortableSoftwareHub để tải bản mới.";
+        }
+    }
+}
+
+component TabButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    callback clicked();
+
+    height: 30px;
+    // Hai tab chia đôi chiều ngang, không theo độ dài chữ.
+    min-width: 0;
+    preferred-width: 0;
+    horizontal-stretch: 1;
+    border-radius: 15px;
+    background: root.selected ? Theme.accent : touch.has-hover ? Theme.glass-fill : transparent;
+    accessible-role: tab;
+    accessible-label: root.text;
+    accessible-item-selected: root.selected;
+    accessible-action-default => { root.clicked(); }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    Text {
+        text: root.text;
+        color: root.selected ? Theme.accent-text : Theme.text;
+        font-size: 13px;
+        font-weight: 600;
+        accessible-role: none;
+    }
+}
+
+component NoticeRow inherits VerticalLayout {
+    in property <NotificationItem> notice;
+    callback show-detail();
+
+    padding-top: 6px;
+    padding-bottom: 10px;
+    spacing: 2px;
+    accessible-role: groupbox;
+    accessible-label: "\{root.notice.app.name} \{root.notice.version}";
+
+    Text {
+        text: root.notice.app.name;
+        color: Theme.text;
+        font-size: 13px;
+        font-weight: 600;
+        overflow: elide;
+    }
+
+    Text {
+        text: "Có bản \{root.notice.version} · \{root.notice.time}";
+        color: Theme.text-muted;
+        font-size: 12px;
+        overflow: elide;
+    }
+
+    HorizontalLayout {
+        padding-top: 6px;
+        spacing: 8px;
+        alignment: start;
+
+        if root.notice.can-update: NoticeUpdateButton {
+            compact: true;
+            notice: root.notice;
+        }
+
+        PillButton {
+            compact: true;
+            primary: false;
+            text: "Xem chi tiết";
+            clicked => { root.show-detail(); }
+        }
+    }
+}
+
+// Chuông ở thanh tiêu đề: số thông báo chưa đọc, bấm vào mở danh sách. Chỉ mở danh sách thì chưa tính là đã đọc.
+export component NotificationBell inherits IconButton {
+    // Id sản phẩm, phiên bản.
+    callback show-notice(string, string);
+
+    icon: @image-url("../icons/bell.svg");
+    label: Portal.unread-count > 0 ? "Thông báo, \{Portal.unread-count} chưa đọc" : "Thông báo";
+    clicked => { popup.show(); }
+
+    if Portal.unread-count > 0: Rectangle {
+        x: root.width / 2 + 1px;
+        y: root.height / 2 - 14px;
+        width: Math.max(self.height, number.preferred-width + 8px);
+        height: 16px;
+        border-radius: 8px;
+        background: Theme.accent;
+
+        number := Text {
+            text: Portal.unread-count > 9 ? "9+" : Portal.unread-count;
+            color: Theme.accent-text;
+            font-size: 10px;
+            font-weight: 700;
+            accessible-role: none;
+        }
+    }
+
+    popup := PopupWindow {
+        x: parent.width - self.width;
+        y: 40px;
+        width: 320px;
+        // Bấm nút trong danh sách thì vẫn mở, để thấy "Đang tải…".
+        close-policy: close-on-click-outside;
+
+        panel := PopupPanel {
+            // Popup tạo lại mỗi lần mở nên luôn bắt đầu ở "Chưa đọc".
+            property <bool> show-read;
+            property <int> count: self.show-read ? Portal.notifications.length - Portal.unread-count : Portal.unread-count;
+
+            VerticalLayout {
+                padding: 12px;
+                spacing: 8px;
+
+                HorizontalLayout {
+                    spacing: 4px;
+
+                    TabButton {
+                        text: Portal.unread-count > 0 ? "Chưa đọc (\{Portal.unread-count})" : "Chưa đọc";
+                        selected: !panel.show-read;
+                        clicked => { panel.show-read = false; }
+                    }
+
+                    TabButton {
+                        text: "Đã đọc";
+                        selected: panel.show-read;
+                        clicked => { panel.show-read = true; }
+                    }
+                }
+
+                if panel.count == 0: Text {
+                    text: panel.show-read ? "Chưa có thông báo nào đã đọc." : "Không có thông báo mới.";
+                    color: Theme.text-muted;
+                    font-size: 13px;
+                    horizontal-alignment: center;
+                    height: 48px;
+                    vertical-alignment: center;
+                }
+
+                if panel.count > 0: ScrollView {
+                    height: Math.min(list.preferred-height, 360px);
+
+                    list := VerticalLayout {
+                        padding-left: 4px;
+                        padding-right: 12px;
+                        alignment: start;
+
+                        for notice in Portal.notifications: VerticalLayout {
+                            if notice.read == panel.show-read: NoticeRow {
+                                notice: notice;
+                                show-detail => {
+                                    // Đóng sau cùng: đóng là hủy luôn dòng đang chạy hàm này.
+                                    root.show-notice(notice.app.id, notice.version);
+                                    popup.close();
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if !panel.show-read && Portal.unread-count > 0: HorizontalLayout {
+                    alignment: end;
+
+                    PillButton {
+                        compact: true;
+                        primary: false;
+                        border-width: 0;
+                        text: "Đánh dấu tất cả đã đọc";
+                        clicked => { Portal.mark-all-read(); }
+                    }
+                }
+            }
+        }
+    }
+}
