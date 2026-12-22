@@ -115,7 +115,13 @@ struct Host {
     signature: &'static str,
     exit_code: i64,
     runs: Mutex<Vec<Vec<String>>>,
+    /// `install_dir` của từng lần chạy, cùng thứ tự với `runs`.
+    dirs: Mutex<Vec<Option<PathBuf>>>,
     launched: Mutex<Vec<PathBuf>>,
+    /// Bộ cài bỏ qua `/D=` và cài vào đây (NSIS làm vậy khi không dùng được thư mục yêu cầu).
+    lands_in: Option<PathBuf>,
+    /// Bộ cài ghi khóa Uninstall và thoát 0 nhưng không chép được tệp.
+    copies_nothing: bool,
     /// Bộ gỡ xóa khóa Uninstall (false: giả lập bộ gỡ không gỡ hết).
     uninstall_removes: bool,
 }
@@ -144,7 +150,12 @@ impl AppHost for Host {
         assert!(file.is_file(), "chỉ kiểm chữ ký trên tệp đã ghi");
         Ok(self.signature)
     }
-    async fn run_installer(&self, argv: Vec<String>) -> AppResult<i64> {
+    async fn run_installer(
+        &self,
+        argv: Vec<String>,
+        install_dir: Option<PathBuf>,
+    ) -> AppResult<i64> {
+        self.dirs.lock().unwrap().push(install_dir.clone());
         let uninstaller = self
             .installed
             .lock()
@@ -161,7 +172,21 @@ impl AppHost for Host {
         assert_eq!(std::fs::read(&argv[0]).unwrap(), INSTALLER);
         self.runs.lock().unwrap().push(argv);
         if self.exit_code == 0 {
-            *self.installed.lock().unwrap() = self.after_install.clone();
+            let mut installed = self.installed.lock().unwrap();
+            let previous = installed
+                .take()
+                .and_then(|a| a.exe)
+                .and_then(|e| e.parent().map(Path::to_path_buf));
+            let dir = self.lands_in.clone().or(install_dir).or(previous).unwrap();
+            let exe = dir.join("so-cai.exe");
+            if !self.copies_nothing {
+                std::fs::create_dir_all(&dir).unwrap();
+                std::fs::write(&exe, b"").unwrap();
+            }
+            *installed = self.after_install.clone().map(|a| InstalledApp {
+                exe: Some(exe),
+                ..a
+            });
         }
         Ok(self.exit_code)
     }
@@ -176,6 +201,9 @@ struct Env {
     dir: tempfile::TempDir,
 }
 impl Env {
+    fn apps(&self) -> PathBuf {
+        self.dir.path().join("Apps")
+    }
     fn staging(&self) -> PathBuf {
         self.dir.path().join("staging")
     }
@@ -194,12 +222,16 @@ impl Env {
         !portal.exists() || std::fs::read_dir(portal).unwrap().next().is_none()
     }
     async fn install(&self, docs: &Docs, host: &Host) -> AppResult<()> {
+        self.install_into(docs, host, &self.apps()).await
+    }
+    async fn install_into(&self, docs: &Docs, host: &Host, apps: &Path) -> AppResult<()> {
         install(
             &self.pool,
             docs,
             host,
             &root(),
             "acc-soft",
+            apps,
             &self.staging(),
             &self.appdata(),
             now(),
@@ -307,6 +339,13 @@ async fn unsigned_installer_with_matching_sha_installs_and_delivers_ticket() {
         ["/S".to_string()],
         "argv cố định, không lấy từ manifest"
     );
+    assert_eq!(
+        *host.dirs.lock().unwrap(),
+        [Some(e.apps().join("Sổ Cái"))],
+        "cài mới vào thư mục Apps của Hub"
+    );
+    let left = std::fs::read_dir(e.apps()).unwrap().count();
+    assert_eq!(left, 1, "thử ghi không để lại gì ngoài thư mục app");
     assert!(e.staging_is_empty(), "staging được dọn sau khi cài");
     let delivered = std::fs::read_to_string(e.inbox_ticket()).unwrap();
     let audit = e.install_audit().await;
@@ -314,6 +353,202 @@ async fn unsigned_installer_with_matching_sha_installs_and_delivers_ticket() {
     assert!(audit.contains(&sha256_hex(INSTALLER)) && audit.contains("unsigned"));
     assert!(audit.contains("\"to\":\"1.2.0\"") && audit.contains("\"from\":null"));
     assert!(!audit.contains(&delivered), "vé không vào audit");
+}
+
+#[tokio::test]
+async fn update_keeps_the_previous_folder_even_when_apps_root_is_bad() {
+    let e = env(&["acc-soft:ledger.read"]).await;
+    let docs = Docs::new(&[
+        (MANIFEST_URL, good_manifest()),
+        (ASSET_URL, INSTALLER.to_vec()),
+    ]);
+    let host = Host::signed("unsigned");
+    let app = installed_with_uninstaller(&e);
+    *host.installed.lock().unwrap() = Some(InstalledApp {
+        version: "1.1.0".into(),
+        ..app
+    });
+    e.install_into(&docs, &host, Path::new("relative"))
+        .await
+        .unwrap();
+    assert_eq!(*host.dirs.lock().unwrap(), [None]);
+}
+
+#[tokio::test]
+async fn bad_apps_root_stops_a_new_install_before_downloading() {
+    let e = env(&["acc-soft:ledger.read"]).await;
+    let file = e.dir.path().join("a-file");
+    std::fs::write(&file, b"").unwrap();
+    // Tên thư mục của app đã là một tệp.
+    let blocked = e.dir.path().join("Blocked");
+    std::fs::create_dir(&blocked).unwrap();
+    std::fs::write(blocked.join("Sổ Cái"), b"").unwrap();
+    let missing_drive = ('A'..='Z')
+        .map(|c| PathBuf::from(format!(r"{c}:\")))
+        .find(|d| !d.exists())
+        .unwrap();
+    for apps in [
+        PathBuf::from("relative"),
+        PathBuf::from(r"\no-drive"),
+        e.dir.path().join("quo\"te"),
+        e.dir.path().join("line\nbreak"),
+        PathBuf::from(format!(r"\\?\{}", e.dir.path().display())),
+        missing_drive.join("Apps"),
+        file.join("Apps"),
+        blocked,
+    ] {
+        // Chỉ có manifest: chạm tới URL bộ cài là lỗi test.
+        let docs = Docs::new(&[(MANIFEST_URL, good_manifest())]);
+        let host = Host::signed("verified");
+        let err = e.install_into(&docs, &host, &apps).await.unwrap_err();
+        assert_eq!(err.code(), "PORTAL_APPS_DIR_UNUSABLE", "{apps:?}");
+        assert!(host.runs().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn install_fails_when_the_app_is_not_where_it_should_be() {
+    let e = env(&["acc-soft:ledger.read"]).await;
+    let docs = Docs::new(&[
+        (MANIFEST_URL, good_manifest()),
+        (ASSET_URL, INSTALLER.to_vec()),
+    ]);
+    let elsewhere = Host {
+        lands_in: Some(e.dir.path().join("Apps khác").join("Sổ Cái")),
+        ..Host::signed("verified")
+    };
+    let empty = Host {
+        copies_nothing: true,
+        ..Host::signed("verified")
+    };
+    let broken_update = Host {
+        copies_nothing: true,
+        ..Host::signed("verified")
+    };
+    let old = e.dir.path().join("old");
+    std::fs::create_dir(&old).unwrap();
+    std::fs::write(old.join("cu.exe"), b"").unwrap();
+    *broken_update.installed.lock().unwrap() = Some(InstalledApp {
+        version: "1.1.0".into(),
+        exe: Some(old.join("cu.exe")),
+        ..Default::default()
+    });
+    for (host, dir) in [
+        (elsewhere, Some(e.apps().join("Sổ Cái"))),
+        (empty, Some(e.apps().join("Sổ Cái"))),
+        (broken_update, None),
+    ] {
+        let err = e.install(&docs, &host).await.unwrap_err();
+        assert_eq!(err.code(), "PORTAL_INSTALL_FAILED");
+        assert_eq!(*host.dirs.lock().unwrap(), [dir]);
+        assert!(!e.inbox_ticket().exists());
+    }
+}
+
+#[tokio::test]
+async fn app_deleted_by_hand_can_be_installed_again() {
+    let e = env(&["acc-soft:ledger.read"]).await;
+    let docs = Docs::new(&[
+        (MANIFEST_URL, good_manifest()),
+        (ASSET_URL, INSTALLER.to_vec()),
+    ]);
+    let latest: LatestCache = Default::default();
+    refresh_latest(&e.pool, &docs, &root(), &latest)
+        .await
+        .unwrap();
+    let host = Host::signed("verified");
+    // Khóa Uninstall còn đúng bản mới nhất, thư mục app đã bị xóa.
+    *host.installed.lock().unwrap() = Some(InstalledApp {
+        version: "1.2.0".into(),
+        exe: Some(e.dir.path().join("gone").join("so-cai.exe")),
+        uninstaller: Some(e.dir.path().join("gone").join("uninstall.exe")),
+    });
+    let p = &view(&e.pool, &root(), now(), &host, &latest)
+        .await
+        .unwrap()
+        .products[0];
+    assert!(p.can_install && !p.can_update && !p.can_open && !p.can_uninstall);
+    assert_eq!(p.installed_version, None);
+
+    e.install(&docs, &host).await.unwrap();
+    assert_eq!(
+        *host.dirs.lock().unwrap(),
+        [Some(e.apps().join("Sổ Cái"))],
+        "như cài mới"
+    );
+}
+
+#[test]
+fn entry_without_display_icon_is_present_while_its_uninstaller_exists() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("uninstall.exe");
+    std::fs::write(&file, b"").unwrap();
+    let entry = |exe: Option<PathBuf>, uninstaller: Option<PathBuf>| InstalledApp {
+        version: "1.0.0".into(),
+        exe,
+        uninstaller,
+    };
+    let gone = dir.path().join("gone.exe");
+    assert!(entry(None, Some(file.clone())).is_present());
+    assert!(entry(Some(file.clone()), None).is_present());
+    assert!(!entry(Some(gone.clone()), Some(file)).is_present());
+    assert!(!entry(None, Some(gone)).is_present());
+    assert!(!entry(None, None).is_present());
+}
+
+#[test]
+fn is_under_ignores_case_and_follows_junctions() {
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().join("Thật");
+    std::fs::create_dir(&real).unwrap();
+    let exe = real.join("App.exe");
+    std::fs::write(&exe, b"").unwrap();
+    let link = dir.path().join("link");
+    // Junction không cần quyền như symlink.
+    let made = std::process::Command::new("cmd")
+        .args(["/d", "/c", "mklink", "/J"])
+        .args([&link, &real])
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{made:?}");
+
+    assert!(is_under(&exe, &link));
+    assert!(is_under(&link.join("APP.EXE"), &real));
+    assert!(is_under(
+        Path::new(r"Z:\Không Có\A.exe"),
+        Path::new(r"z:\không có")
+    ));
+    let sibling = dir.path().join("Thật 2");
+    std::fs::create_dir(&sibling).unwrap();
+    assert!(!is_under(&exe, &sibling));
+    assert!(!is_under(&sibling.join("x.exe"), &real));
+}
+
+#[test]
+fn app_folder_name_is_safe_for_windows() {
+    for (name, folder) in [
+        ("Sổ Cái", "Sổ Cái"),
+        (r#"  A<b>:"c"/d\e|f?g*h. . "#, "Abcdefgh"),
+        (r"..\..\Windows", "....Windows"),
+        ("a\nb", "ab"),
+    ] {
+        assert_eq!(app_folder_name(name).unwrap(), folder);
+    }
+    for name in ["", "  ", ".", "..", r"..\..", "nul", "COM1.txt"] {
+        let err = app_folder_name(name).unwrap_err();
+        assert_eq!(err.code(), "PORTAL_DOCUMENT_INVALID", "{name:?}");
+    }
+}
+
+#[tokio::test]
+async fn apps_root_with_forward_slashes_becomes_a_windows_path() {
+    // NSIS gặp `/` hay dấu nháy trong `/D=` thì lặng lẽ cài vào thư mục mặc định ở ổ C.
+    let e = env(&[]).await;
+    let slashed = e.apps().to_string_lossy().replace('\\', "/");
+    let dir = new_install_dir(Path::new(&slashed), "Sổ Cái")
+        .await
+        .unwrap();
+    assert_eq!(dir.as_os_str(), e.apps().join("Sổ Cái").as_os_str());
 }
 
 #[tokio::test]
@@ -580,6 +815,7 @@ async fn uninstall_runs_silent_uninstaller_without_session_and_audits() {
             "/S".into()
         ]]
     );
+    assert_eq!(*host.dirs.lock().unwrap(), [None]);
     assert!(host.installed.lock().unwrap().is_none());
     let status: String =
         sqlx::query_scalar("SELECT status FROM audit_events WHERE event_type = 'portal.uninstall'")

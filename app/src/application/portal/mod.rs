@@ -414,7 +414,13 @@ pub async fn view(
             .products
             .into_iter()
             .map(|p| {
-                let installed = host.installed_app(&p.display_name);
+                let entry = host.installed_app(&p.display_name);
+                // Gỡ thì xét theo khóa: còn bộ gỡ là còn dọn được, dù tệp chạy đã mất.
+                let can_uninstall = entry
+                    .as_ref()
+                    .and_then(|i| i.uninstaller.as_ref())
+                    .is_some_and(|e| e.is_file());
+                let installed = entry.filter(InstalledApp::is_present);
                 let newest = latest.get(&p.id.to_string());
                 let allowed = permissions.iter().any(|x| x.product == p.id);
                 let installable = allowed && newest.is_some_and(|l| l.has_asset);
@@ -429,10 +435,7 @@ pub async fn view(
                         .as_ref()
                         .and_then(|i| i.exe.as_ref())
                         .is_some_and(|e| e.is_file()),
-                    can_uninstall: installed
-                        .as_ref()
-                        .and_then(|i| i.uninstaller.as_ref())
-                        .is_some_and(|e| e.is_file()),
+                    can_uninstall,
                     icon_path: installed
                         .as_ref()
                         .and_then(|i| i.exe.as_ref())
@@ -449,15 +452,19 @@ pub async fn view(
     Ok(view)
 }
 
-/// `appDataId` đi vào đường dẫn: chỉ nhận `[A-Za-z0-9._-]`, không bắt đầu/kết thúc bằng `.`, không `..`.
-fn safe_dir_name(name: &str) -> bool {
+/// Tên thiết bị Windows (`CON`, `COM1.txt`, …) không dùng làm tên thư mục được.
+fn is_device_name(name: &str) -> bool {
     const RESERVED: [&str; 4] = ["CON", "PRN", "AUX", "NUL"];
     let stem = name.split('.').next().unwrap_or(name).to_ascii_uppercase();
-    let device = RESERVED.contains(&stem.as_str())
+    RESERVED.contains(&stem.as_str())
         || (stem.len() == 4
             && (stem.starts_with("COM") || stem.starts_with("LPT"))
-            && matches!(stem.as_bytes()[3], b'1'..=b'9'));
-    !device
+            && matches!(stem.as_bytes()[3], b'1'..=b'9'))
+}
+
+/// `appDataId` đi vào đường dẫn: chỉ nhận `[A-Za-z0-9._-]`, không bắt đầu/kết thúc bằng `.`, không `..`.
+fn safe_dir_name(name: &str) -> bool {
+    !is_device_name(name)
         && !name.is_empty()
         && name.len() <= 128
         && name
@@ -524,9 +531,9 @@ pub async fn deliver_tickets(
     report
 }
 
-/// Sản phẩm coi là đã cài khi có khóa Uninstall tên bằng tên hiển thị trong danh mục.
+/// Sản phẩm coi là đã cài khi có khóa Uninstall tên bằng tên hiển thị trong danh mục và app còn trên đĩa.
 fn is_installed(product: &Product) -> bool {
-    installed_app(UNINSTALL_KEY, &product.display_name).is_some()
+    installed_app(UNINSTALL_KEY, &product.display_name).is_some_and(|a| a.is_present())
 }
 
 /// Sau đăng nhập/làm mới thành công: tải lại danh mục (lỗi thì dùng bản lưu) rồi giao vé.

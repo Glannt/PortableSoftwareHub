@@ -34,6 +34,7 @@ Root được cấu hình qua `config.toml` / `storage_locations`, không hardco
 | Trường hợp | Hành vi |
 |---|---|
 | App do Hub cài (managed) | Dùng cấu trúc `Apps\<App>\versions\<v>` + `current`; Hub toàn quyền theo capability |
+| App first-party cài từ portal (ADR-0010) | Cài mới: bộ cài NSIS ghi thẳng vào `Apps\<tên app>`, không có `versions`/`current`. Cập nhật: giữ thư mục đang cài. Đổi root không di chuyển app đã cài |
 | App được Adopt từ bên ngoài | **Giữ nguyên đường dẫn gốc**; không move; backup theo adapter; update chỉ khi có strategy an toàn |
 | App external/unmanaged | Chỉ inventory; không ghi vào thư mục cài |
 
