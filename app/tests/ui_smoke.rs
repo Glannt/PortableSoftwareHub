@@ -1,4 +1,6 @@
-use i_slint_backend_testing::{AccessibleRole, ElementHandle};
+use i_slint_backend_testing::{
+    AccessibleRole, ElementHandle, TestingBackend, TestingBackendOptions,
+};
 use portable_software_hub_lib::{
     application::portal::PortalView,
     config::ThemeMode,
@@ -12,7 +14,7 @@ use portable_software_hub_lib::{
 };
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::sync::{
-    atomic::{AtomicUsize, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
     Arc, Mutex,
 };
 
@@ -96,6 +98,8 @@ struct MockPortal {
     installs: AtomicUsize,
     refreshes: AtomicUsize,
     hub_updates: AtomicUsize,
+    /// `update_hub` báo lỗi ngay thay vì không bao giờ xong.
+    hub_update_fails: AtomicBool,
     last_password: Mutex<String>,
 }
 
@@ -146,6 +150,14 @@ impl PortalOps for MockPortal {
     }
     fn update_hub(&self) -> OpFuture<()> {
         self.hub_updates.fetch_add(1, Ordering::SeqCst);
+        if self.hub_update_fails.load(Ordering::SeqCst) {
+            return Box::pin(std::future::ready(Err(AppErrorDto {
+                code: "PORTAL_HUB_UPDATE_FAILED".into(),
+                message: String::new(),
+                retryable: false,
+                details: None,
+            })));
+        }
         pending()
     }
 }
@@ -189,7 +201,7 @@ fn password_cleared_after_submit() {
 // Test duy nhất trong tệp có event loop (proxy của Slint là toàn cục theo tiến trình),
 // để kết quả async quay về qua `upgrade_in_event_loop` như khi chạy thật.
 #[test]
-fn refresh_offline_keeps_view_without_error() {
+fn async_results_come_back_through_the_event_loop() {
     i_slint_backend_testing::init_integration_test_with_mock_time();
     let app = AppWindow::new().unwrap();
     let (_rt, mock) = wired(&app);
@@ -212,6 +224,18 @@ fn refresh_offline_keeps_view_without_error() {
     let products: Vec<ProductItem> = portal.get_products().iter().collect();
     assert_eq!(products, vec![item]);
     assert!(portal.get_signed_in());
+
+    // Cập nhật Hub lỗi: mở khóa cả Portal lẫn Admin và báo lỗi.
+    mock.hub_update_fails.store(true, Ordering::SeqCst);
+    let admin = app.global::<Admin>();
+    portal.set_hub_version("9.9.9".into());
+    click(&app, "Cập nhật và mở lại");
+    assert!(portal.get_busy() && admin.get_busy());
+    run_until(&app, |app| !app.global::<Admin>().get_busy());
+    assert_eq!(mock.hub_updates.load(Ordering::SeqCst), 1);
+    assert!(!portal.get_busy() && !portal.get_hub_updating());
+    assert!(portal.get_error().contains("Hub chưa được cập nhật"));
+    assert!(has_label(&app, &portal.get_error()));
 }
 
 #[test]
@@ -239,8 +263,11 @@ fn run_until(app: &AppWindow, done: fn(&AppWindow) -> bool) {
         })
         .unwrap();
     }
-    poll(app.as_weak(), done);
-    slint::run_event_loop().unwrap();
+    // `quit_event_loop` là toàn cục: test khác gọi tới đường thoát có thể dừng vòng này sớm.
+    while !done(app) {
+        poll(app.as_weak(), done);
+        slint::run_event_loop().unwrap();
+    }
 }
 
 fn has_label(app: &AppWindow, label: &str) -> bool {
@@ -690,14 +717,23 @@ fn hub_update_runs_once_and_locks_portal_and_admin() {
 
 #[test]
 fn portable_hub_opens_the_download_page_instead_of_updating() {
-    let app = app();
+    let backend = TestingBackend::new(TestingBackendOptions {
+        mock_time: true,
+        ..Default::default()
+    });
+    let opened = backend.open_url.clone();
+    slint::platform::set_platform(Box::new(backend)).unwrap();
+    let app = AppWindow::new().unwrap();
     let (_rt, mock) = wired(&app);
     let portal = app.global::<Portal>();
     portal.set_hub_version("9.9.9".into());
     portal.set_hub_portable(true);
     click(&app, "Tải bản mới");
     assert_eq!(mock.hub_updates.load(Ordering::SeqCst), 0);
-    // Backend test nhận URL: `open-url` trả true nên không có câu lỗi.
+    assert_eq!(
+        opened.borrow().as_deref(),
+        Some("https://github.com/Glannt/PortableSoftwareHub/releases/latest")
+    );
     assert_eq!(portal.get_error(), "");
     assert!(!portal.get_busy());
 }
@@ -734,4 +770,49 @@ fn hub_quits_only_after_the_setup_has_started() {
     finish_hub_update(&app, Ok(()));
     assert!(path.exists());
     std::fs::remove_file(&path).unwrap();
+}
+
+#[test]
+fn activation_form_stays_reachable_under_the_hub_update_bar() {
+    let app = signed_out_app();
+    app.window().set_size(slint::LogicalSize::new(900.0, 600.0));
+    let portal = app.global::<Portal>();
+    portal.set_hub_version("9.9.9".into());
+    click(&app, "Kích hoạt bằng key");
+    // Chưa nhập lại mật khẩu mới: có thêm dòng nhắc, form cao nhất.
+    portal.set_new_password("mật-khẩu".into());
+
+    // [dải báo, form]: mép trên và mép dưới.
+    let edges = || -> Vec<(f32, f32)> {
+        ElementHandle::find_by_element_type_name(&app, "GlassPanel")
+            .map(|e| {
+                let top = e.absolute_position().y;
+                (top, top + e.size().height)
+            })
+            .collect()
+    };
+    let start = edges();
+    assert_eq!(start.len(), 2);
+    let bar_bottom = start[0].1;
+    assert!(start[1].0 >= bar_bottom, "đầu form bị che: {start:?}");
+
+    app.window()
+        .dispatch_event(slint::platform::WindowEvent::PointerScrolled {
+            position: slint::LogicalPosition::new(450.0, 400.0),
+            delta_x: 0.0,
+            delta_y: -1000.0,
+        });
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(1_000));
+    let end = edges();
+    assert!(end[1].1 <= 600.0, "cuộn hết vẫn mất cuối form: {end:?}");
+
+    // Không có dải báo và cửa sổ đủ cao: form nằm giữa như cũ.
+    portal.set_hub_version("".into());
+    app.window().set_size(slint::LogicalSize::new(900.0, 900.0));
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(1_000));
+    let (top, bottom) = edges()[0];
+    assert!(
+        (top - 48.0 - (900.0 - bottom)).abs() < 1.0,
+        "{top} {bottom}"
+    );
 }
