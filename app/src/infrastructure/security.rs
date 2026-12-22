@@ -66,6 +66,7 @@ pub fn signature_probe_request(path: &str, timeout_ms: u64) -> ProcessRequest {
         working_directory: None,
         timeout_ms,
         requires_elevation: false,
+        nsis_install_dir: None,
     }
 }
 

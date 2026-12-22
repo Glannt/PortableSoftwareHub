@@ -485,7 +485,7 @@ impl AppHost for NoApps {
     async fn signature(&self, _: &Path) -> AppResult<&'static str> {
         unreachable!()
     }
-    async fn run_installer(&self, _: Vec<String>) -> AppResult<i64> {
+    async fn run_installer(&self, _: Vec<String>, _: Option<std::path::PathBuf>) -> AppResult<i64> {
         unreachable!()
     }
     fn launch(&self, _: &Path) -> AppResult<()> {

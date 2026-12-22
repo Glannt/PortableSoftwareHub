@@ -10,7 +10,7 @@ use portable_software_hub_lib::{
     },
     Admin, AppWindow, Portal, ProductItem, SettingsData, Theme,
 };
-use slint::{Brush, ComponentHandle, Model, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
     Arc, Mutex,
@@ -68,19 +68,23 @@ fn theme_switch_fades_background() {
 }
 
 #[test]
-fn opaque_glass_without_blur() {
+fn close_button_fits_the_narrowest_window() {
+    let app = app();
+    app.window().set_size(slint::LogicalSize::new(900.0, 600.0));
+    let close = ElementHandle::find_by_accessible_label(&app, "Đóng")
+        .next()
+        .expect("close button");
+    let right = close.absolute_position().x + close.size().width;
+    assert!(right <= 900.0, "nút Đóng kết thúc ở {right}px");
+}
+
+#[test]
+fn window_is_opaque_without_mica() {
     let app = app();
     let theme = app.global::<Theme>();
-    theme.set_blur_supported(false);
-    assert_eq!(
-        theme.get_glass_fill(),
-        Brush::SolidColor(theme.get_glass_fill_opaque())
-    );
-    theme.set_blur_supported(true);
-    assert_ne!(
-        theme.get_glass_fill(),
-        Brush::SolidColor(theme.get_glass_fill_opaque())
-    );
+    assert_eq!(theme.get_window_fill(), theme.get_bg());
+    theme.set_mica(true);
+    assert!(theme.get_window_fill().alpha() < 255);
 }
 
 /// Đếm số lần mỗi thao tác được gọi (lúc gọi, đồng bộ). Thao tác chưa giả lập thì

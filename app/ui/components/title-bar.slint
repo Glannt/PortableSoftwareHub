@@ -51,7 +51,10 @@ export component TitleBar inherits Rectangle {
         SearchBox {
             visible: Portal.signed-in && !Portal.loading;
             y: (root.height - self.height) / 2;
-            width: 420px;
+            // Co lại khi cửa sổ hẹp, để nút Đóng không bị đẩy ra ngoài.
+            min-width: 300px;
+            preferred-width: 420px;
+            max-width: 420px;
             text <=> root.query;
         }
 

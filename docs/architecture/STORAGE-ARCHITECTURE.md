@@ -27,13 +27,14 @@ D:\PortableHub\
 └── Logs\
 ```
 
-Root được cấu hình qua `config.toml` / `storage_locations`, không hardcode. Installer dùng `%APPDATA%`; portable build dùng thư mục kế bên exe.
+Root được cấu hình qua `config.toml` / `storage_locations`, không hardcode. Bản cài và bản portable dùng chung `%APPDATA%\PortableSoftwareHub` và `%USERPROFILE%\PortableHub`.
 
 ## 2. Managed vs Adopted
 
 | Trường hợp | Hành vi |
 |---|---|
 | App do Hub cài (managed) | Dùng cấu trúc `Apps\<App>\versions\<v>` + `current`; Hub toàn quyền theo capability |
+| App first-party cài từ portal (ADR-0010) | Cài mới: bộ cài NSIS ghi thẳng vào `Apps\<tên app>`, không có `versions`/`current`. Cập nhật: giữ thư mục đang cài. Đổi root không di chuyển app đã cài |
 | App được Adopt từ bên ngoài | **Giữ nguyên đường dẫn gốc**; không move; backup theo adapter; update chỉ khi có strategy an toàn |
 | App external/unmanaged | Chỉ inventory; không ghi vào thư mục cài |
 

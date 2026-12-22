@@ -1,7 +1,8 @@
 //! Cài/cập nhật và mở app first-party từ manifest đã ký (PSH-101, ADR-0010).
 //! Bộ cài chỉ chạy khi: manifest qua `verify_manifest` với khóa phát hành trong danh mục,
-//! SHA-256 tệp tải về khớp manifest, Authenticode không hỏng. Argv cố định (`/S`), không shell.
-use super::{audit, deliver_tickets, invalid, load_catalog, load_session};
+//! SHA-256 tệp tải về khớp manifest, Authenticode không hỏng. Argv cố định (`/S`), không shell;
+//! cài mới thêm thư mục đích do Hub tính (`/D=`), manifest không cho switch hay đường dẫn.
+use super::{audit, deliver_tickets, invalid, is_device_name, load_catalog, load_session};
 use crate::{
     application::provider,
     config::ProviderConfig,
@@ -48,6 +49,17 @@ pub struct InstalledApp {
     pub uninstaller: Option<PathBuf>,
 }
 
+impl InstalledApp {
+    /// App còn trên đĩa thật. Khóa Uninstall mà tệp chạy đã mất (thư mục bị xóa tay, cài hỏng) thì coi là
+    /// chưa cài. Khóa không ghi `DisplayIcon` thì xét theo bộ gỡ, để không cài chồng một bản khác.
+    pub fn is_present(&self) -> bool {
+        self.exe
+            .as_ref()
+            .or(self.uninstaller.as_ref())
+            .is_some_and(|file| file.is_file())
+    }
+}
+
 /// Bản mới nhất theo manifest đã kiểm. Chỉ giữ trong bộ nhớ: mở PSH khi mất mạng thì chưa có,
 /// lần làm mới kế tiếp điền lại; danh mục và app đã cài vẫn hiện.
 #[derive(Debug, Clone)]
@@ -59,11 +71,16 @@ pub type LatestCache = Arc<Mutex<HashMap<String, Latest>>>;
 
 /// Cổng tới Windows (registry, Authenticode, chạy tiến trình); test thay bằng bản giả.
 pub trait AppHost: Send + Sync {
+    /// Khóa Uninstall của app, kể cả khi tệp đã mất (xem `InstalledApp::is_present`).
     fn installed_app(&self, display_name: &str) -> Option<InstalledApp>;
     /// Trạng thái Authenticode theo `parse_authenticode_output`.
     fn signature(&self, file: &Path) -> impl Future<Output = AppResult<&'static str>> + Send;
-    /// Chạy bộ cài, chờ xong; trả exit code.
-    fn run_installer(&self, argv: Vec<String>) -> impl Future<Output = AppResult<i64>> + Send;
+    /// Chạy bộ cài (hoặc bộ gỡ), chờ xong; trả exit code. `install_dir`: thư mục cài mới.
+    fn run_installer(
+        &self,
+        argv: Vec<String>,
+        install_dir: Option<PathBuf>,
+    ) -> impl Future<Output = AppResult<i64>> + Send;
     /// Mở app (không đối số, không shell, không chờ).
     fn launch(&self, exe: &Path) -> AppResult<()>;
 }
@@ -102,7 +119,11 @@ impl AppHost for WindowsHost {
         Ok(parse_authenticode_output(&out.stdout))
     }
 
-    async fn run_installer(&self, argv: Vec<String>) -> AppResult<i64> {
+    async fn run_installer(
+        &self,
+        argv: Vec<String>,
+        install_dir: Option<PathBuf>,
+    ) -> AppResult<i64> {
         let (executable, args) = argv
             .split_first()
             .ok_or_else(|| AppError::Validation("argv rỗng".into()))?;
@@ -112,6 +133,7 @@ impl AppHost for WindowsHost {
             working_directory: None,
             timeout_ms: INSTALL_TIMEOUT_MS,
             requires_elevation: false,
+            nsis_install_dir: install_dir,
         })
         .await
     }
@@ -263,6 +285,7 @@ pub async fn install(
     host: &impl AppHost,
     root: &VerifyingKey,
     product_id: &str,
+    apps_root: &Path,
     staging_root: &Path,
     appdata: &Path,
     now: DateTime<Utc>,
@@ -278,9 +301,12 @@ pub async fn install(
             "Tài khoản không có quyền dùng sản phẩm này.".into(),
         ));
     }
-    let from = host.installed_app(&product.display_name).map(|a| a.version);
+    let from = host
+        .installed_app(&product.display_name)
+        .filter(InstalledApp::is_present)
+        .map(|a| a.version);
     let mut meta = json!({ "product": product_id, "from": from });
-    let result = install_inner(http, host, &product, staging_root, &mut meta).await;
+    let result = install_inner(http, host, &product, apps_root, staging_root, &mut meta).await;
     if result.is_ok() {
         let single = Catalog {
             issued_at: catalog.issued_at,
@@ -305,17 +331,28 @@ async fn install_inner(
     http: &impl PortalHttp,
     host: &impl AppHost,
     product: &Product,
+    apps_root: &Path,
     staging_root: &Path,
     meta: &mut Value,
 ) -> AppResult<()> {
     let manifest = fetch_manifest(http, product).await?;
     meta["to"] = json!(manifest.version);
-    let installed = host.installed_app(&product.display_name);
-    if installed.is_some_and(|a| a.version == manifest.version) {
+    let installed = host
+        .installed_app(&product.display_name)
+        .filter(InstalledApp::is_present);
+    if installed
+        .as_ref()
+        .is_some_and(|a| a.version == manifest.version)
+    {
         return Ok(());
     }
     let asset = pick_asset(&manifest)
         .ok_or_else(|| AppError::Validation("Chưa có bộ cài cho Windows.".into()))?;
+    // Cập nhật thì không chỉ định thư mục: bộ cài giữ nguyên chỗ đã cài.
+    let install_dir = match installed {
+        Some(_) => None,
+        None => Some(new_install_dir(apps_root, &product.display_name).await?),
+    };
     let bytes = http.get_bytes(&asset.url, MAX_INSTALLER_BYTES).await?;
     let actual = sha256_hex(&bytes);
     meta["sha256"] = json!(actual);
@@ -328,18 +365,87 @@ async fn install_inner(
     tokio::fs::create_dir_all(&dir).await?;
     let result = async {
         tokio::fs::write(&staged, &bytes).await?;
-        run_verified(host, &staged, meta).await
+        run_verified(host, &staged, install_dir.clone(), meta).await
     }
     .await;
     let _ = tokio::fs::remove_dir_all(&dir).await;
     result?;
-    match host.installed_app(&product.display_name) {
-        Some(a) if a.version == manifest.version => Ok(()),
-        _ => Err(PortalError::InstallFailed.into()),
+    // NSIS chạy im lặng thoát 0 và vẫn ghi khóa dù không chép được tệp: phải thấy tệp chạy đúng chỗ.
+    let done = host
+        .installed_app(&product.display_name)
+        .filter(|a| a.version == manifest.version)
+        .and_then(|a| a.exe)
+        .filter(|exe| exe.is_file())
+        .is_some_and(|exe| install_dir.is_none_or(|dir| is_under(&exe, &dir)));
+    if !done {
+        return Err(PortalError::InstallFailed.into());
+    }
+    Ok(())
+}
+
+/// `file` nằm trong `dir`, không phân biệt hoa thường, tên ngắn 8.3 hay junction.
+fn is_under(file: &Path, dir: &Path) -> bool {
+    let real = |path: &Path| {
+        let path = path.canonicalize().unwrap_or_else(|_| path.into());
+        PathBuf::from(path.to_string_lossy().to_lowercase())
+    };
+    real(file).starts_with(real(dir))
+}
+
+/// Tên thư mục của app trong `Apps`: tên hiển thị bỏ các ký tự Windows không cho dùng.
+fn app_folder_name(display_name: &str) -> AppResult<String> {
+    let kept: String = display_name
+        .chars()
+        .filter(|c| !c.is_control() && !r#"<>:"/\|?*"#.contains(*c))
+        .collect();
+    let name = kept.trim_start().trim_end_matches([' ', '.']);
+    if name.is_empty() || is_device_name(name) {
+        return Err(
+            PortalError::DocumentInvalid("tên sản phẩm không đặt tên thư mục được".into()).into(),
+        );
+    }
+    Ok(name.into())
+}
+
+/// `<apps_root>\<tên app>` cho bản cài mới; thư mục gốc không dùng được thì báo lỗi, không đổi sang ổ C.
+async fn new_install_dir(apps_root: &Path, display_name: &str) -> AppResult<PathBuf> {
+    let name = app_folder_name(display_name)?;
+    // `?` chặn dạng `\\?\`: NSIS không hiểu.
+    let bad = |c: char| c.is_control() || matches!(c, '"' | '?');
+    if !apps_root.is_absolute() || apps_root.to_string_lossy().contains(bad) {
+        return Err(PortalError::AppsDirUnusable.into());
+    }
+    // Thử bằng một thư mục con vì bộ cài cũng tạo thư mục con (gốc ổ C cho tạo thư mục, cấm tạo tệp).
+    let probe = async {
+        let root = std::path::absolute(apps_root)?;
+        tokio::fs::create_dir_all(&root).await?;
+        let probe = root.join(new_id());
+        tokio::fs::create_dir(&probe).await?;
+        tokio::fs::remove_dir(&probe).await?;
+        Ok::<_, std::io::Error>(root)
+    };
+    match probe.await {
+        Ok(root) => {
+            let dir = root.join(name);
+            // Có sẵn mà không phải thư mục (tệp, liên kết hỏng): NSIS sẽ lặng lẽ cài sang ổ C.
+            if dir.symlink_metadata().is_ok() && !dir.is_dir() {
+                return Err(PortalError::AppsDirUnusable.into());
+            }
+            Ok(dir)
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "apps folder is not writable");
+            Err(PortalError::AppsDirUnusable.into())
+        }
     }
 }
 
-async fn run_verified(host: &impl AppHost, staged: &Path, meta: &mut Value) -> AppResult<()> {
+async fn run_verified(
+    host: &impl AppHost,
+    staged: &Path,
+    install_dir: Option<PathBuf>,
+    meta: &mut Value,
+) -> AppResult<()> {
     let signature = host.signature(staged).await?;
     meta["signature"] = json!(signature);
     // Tài sản từ manifest đã kiểm khóa phát hành: `unsigned` được, chữ ký hỏng thì chặn.
@@ -349,7 +455,7 @@ async fn run_verified(host: &impl AppHost, staged: &Path, meta: &mut Value) -> A
         );
     }
     let argv = silent_argv(InstallerKind::Nsis, &staged.to_string_lossy());
-    if host.run_installer(argv).await? != 0 {
+    if host.run_installer(argv, install_dir).await? != 0 {
         return Err(PortalError::InstallFailed.into());
     }
     Ok(())
@@ -400,7 +506,7 @@ pub async fn uninstall(
             .filter(|e| e.is_file())
             .ok_or_else(|| AppError::NotFound("Không tìm thấy bộ gỡ của app.".into()))?;
         let argv = vec![uninstaller.to_string_lossy().into_owned(), "/S".into()];
-        if host.run_installer(argv).await? != 0 {
+        if host.run_installer(argv, None).await? != 0 {
             return Err(PortalError::UninstallFailed.into());
         }
         let deadline = tokio::time::Instant::now() + UNINSTALL_WAIT;

@@ -42,7 +42,10 @@ pub fn error_message(code: &str) -> String {
         }
         "PORTAL_DOCUMENT_INVALID" => "Dữ liệu tải về không hợp lệ nên đã bị bỏ qua.".into(),
         "PORTAL_SIGNED_OUT" => "Bạn chưa đăng nhập.".into(),
-        "PORTAL_INSTALL_FAILED" => "Cài đặt không hoàn tất. Hãy thử lại.".into(),
+        "PORTAL_INSTALL_FAILED" => "Cài đặt không hoàn tất. Kiểm tra mạng rồi thử lại: bộ cài có thể phải tải thêm thành phần Windows còn thiếu.".into(),
+        "PORTAL_APPS_DIR_UNUSABLE" => {
+            "Không ghi được vào thư mục Ứng dụng nên chưa cài gì. Hãy kiểm tra ổ đĩa, hoặc chọn thư mục khác trong Cài đặt > Thư mục lưu trữ.".into()
+        }
         "PORTAL_UNINSTALL_FAILED" => "Gỡ cài đặt không hoàn tất. Hãy thử lại.".into(),
         "PORTAL_ACTIVATION_FAILED" => {
             "Key kích hoạt không đúng, đã dùng hoặc đã hết hạn. Hãy hỏi quản trị viên key mới."
