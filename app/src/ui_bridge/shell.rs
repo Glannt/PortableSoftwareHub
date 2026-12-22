@@ -9,7 +9,7 @@ use slint::winit_030::winit::{
     event::WindowEvent,
     monitor::MonitorHandle,
     platform::windows::{BackdropType, CornerPreference, WindowExtWindows},
-    window::{ResizeDirection, Window as WinitWindow},
+    window::{ResizeDirection, Theme as WinitTheme, Window as WinitWindow},
 };
 use slint::winit_030::{EventResult, WinitWindowAccessor};
 use slint::{CloseRequestResponse, ComponentHandle, PhysicalPosition, PhysicalSize};
@@ -46,11 +46,10 @@ pub fn wire(window: &AppWindow, theme: ThemeMode, state_path: PathBuf) {
     });
     // Màu theme lúc khởi động đúng ngay, không fade từ theme hệ thống sang theme đã lưu.
     theme_global.set_t(if theme_global.get_dark() { 1.0 } else { 0.0 });
-    // Slint 1.19 không có API hỏi renderer đang chạy; app build với Skia, chỉ rơi về
-    // software khi người dùng ép qua SLINT_BACKEND (vd. `winit-software`).
-    theme_global.set_blur_supported(
-        !std::env::var("SLINT_BACKEND").is_ok_and(|backend| backend.contains("software")),
-    );
+    // Renderer software (ép qua SLINT_BACKEND) không vẽ được cửa sổ trong suốt.
+    let mica = windows_draws_mica()
+        && !std::env::var("SLINT_BACKEND").is_ok_and(|backend| backend.contains("software"));
+    theme_global.set_mica(mica);
 
     // Rect thường (không phóng to) gần nhất, để thu về đúng kích thước sau khi mở lại.
     let last_normal: Rc<Cell<Option<WindowState>>> = Rc::default();
@@ -171,11 +170,25 @@ pub fn wire(window: &AppWindow, theme: ThemeMode, state_path: PathBuf) {
         w.set_size(PhysicalSize::new(placed.width, placed.height));
         w.set_position(PhysicalPosition::new(placed.x, placed.y));
         w.set_maximized(placed.maximized);
-        winit_window.set_system_backdrop(BackdropType::TransientWindow);
+        if mica {
+            // Mica Alt: Windows chỉ lấy mẫu hình nền một lần, nhẹ hơn Acrylic (làm mờ liên tục).
+            winit_window.set_system_backdrop(BackdropType::TabbedWindow);
+        }
+        sync_window_theme(&app);
         winit_window.set_corner_preference(CornerPreference::Round);
 
         let tracked = std::sync::Arc::downgrade(&winit_window);
+        let weak = app.as_weak();
         w.on_winit_window_event(move |_, event| {
+            // winit trả cửa sổ về theme hệ thống mỗi lần Windows báo đổi cài đặt.
+            if matches!(
+                event,
+                WindowEvent::Focused(true) | WindowEvent::ThemeChanged(_)
+            ) {
+                if let Some(app) = weak.upgrade() {
+                    sync_window_theme(&app);
+                }
+            }
             if matches!(event, WindowEvent::Resized(_) | WindowEvent::Moved(_)) {
                 // An OS maximize (Win+Up, Aero Snap) sends `Moved` before WM_SIZE sets the
                 // maximized flag; read the rect once the message is fully handled.
@@ -195,6 +208,25 @@ pub fn wire(window: &AppWindow, theme: ThemeMode, state_path: PathBuf) {
     if let Err(error) = spawned {
         tracing::error!(%error, "cannot schedule window placement");
     }
+}
+
+/// Mica cần Windows 11 22H2 (build 22621); bản cũ hơn thì cửa sổ dùng nền đặc.
+fn windows_draws_mica() -> bool {
+    use winreg::{enums::HKEY_LOCAL_MACHINE, RegKey};
+    RegKey::predef(HKEY_LOCAL_MACHINE)
+        .open_subkey(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion")
+        .and_then(|key| key.get_value::<String, _>("CurrentBuildNumber"))
+        .is_ok_and(|build| build.parse::<u32>().is_ok_and(|build| build >= 22621))
+}
+
+/// Mica sáng hay tối theo theme của cửa sổ, không theo màu Slint vẽ: hai bên phải khớp.
+pub fn sync_window_theme(app: &AppWindow) {
+    let theme = match app.global::<Theme>().get_mode() {
+        1 => Some(WinitTheme::Light),
+        2 => Some(WinitTheme::Dark),
+        _ => None,
+    };
+    app.window().with_winit_window(|w| w.set_theme(theme));
 }
 
 fn show(app: &AppWindow) {

@@ -4,8 +4,8 @@ import { Palette } from "std-widgets.slint";
 export global Theme {
     // 0 theo hệ thống, 1 sáng, 2 tối.
     in-out property <int> mode: 0;
-    // false khi renderer không vẽ được backdrop-blur (renderer software).
-    in property <bool> blur-supported: true;
+    // true khi Windows vẽ Mica phía sau cửa sổ; false thì nền cửa sổ phải đặc.
+    in property <bool> mica: false;
     out property <bool> dark: mode == 2 || (mode == 0 && Palette.color-scheme == ColorScheme.dark);
     // Tiến độ chuyển theme: 0 sáng, 1 tối. Global không có `animate`, nên Timer trong AppWindow
     // bước giá trị này; các màu bên dưới nội suy theo `e` (t đã làm mượt ease-in-out).
@@ -14,10 +14,10 @@ export global Theme {
     out property <float> e: t * t * (3 - 2 * t);
 
     out property <color> bg: #1C1D21.mix(#FFF6EC, e);
-    out property <color> glass-fill-translucent: #2A2C328C.mix(#FFFFFF8C, e);
+    // Lớp phủ trên Mica giữ tông màu của theme mà vẫn để lộ Mica.
+    out property <color> window-fill: mica ? bg.transparentize(50%) : bg;
+    out property <color> glass-fill: #2A2C328C.mix(#FFFFFF8C, e);
     out property <color> glass-fill-opaque: #26272C.mix(#FFFDF8, e);
-    out property <brush> glass-fill: blur-supported ? glass-fill-translucent : glass-fill-opaque;
-    out property <length> glass-blur: blur-supported ? 24px : 0px;
     out property <color> glass-border: #FFFFFF1F.mix(#FFFFFFB3, e);
     out property <color> text: #ECEAE6.mix(#3A2E2A, e);
     out property <color> text-muted: #A3A09A.mix(#7A6A62, e);

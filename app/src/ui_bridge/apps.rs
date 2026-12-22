@@ -368,7 +368,7 @@ fn product_item(p: &ProductView) -> ProductItem {
         icon: p
             .icon_path
             .as_deref()
-            .and_then(exe_icon)
+            .and_then(|exe| exe_icon(exe, p.installed_version.as_deref().unwrap_or_default()))
             .unwrap_or_default(),
     }
 }
@@ -378,23 +378,52 @@ const ICON_SIZE: u32 = 192;
 
 thread_local! {
     // `slint::Image` chỉ sống trên luồng UI; mỗi lần gõ tìm kiếm dựng lại thẻ nên giữ lại ảnh.
-    // shortcut: khóa theo đường dẫn, app đổi icon sau cập nhật thì phải mở lại Hub mới thấy.
-    static ICONS: RefCell<HashMap<String, Option<Image>>> = RefCell::default();
+    static ICONS: RefCell<IconCache<Option<Image>>> = RefCell::default();
 }
 
-fn exe_icon(path: &str) -> Option<Image> {
+/// Đường dẫn exe → (phiên bản đã đọc, ảnh). App cập nhật tại chỗ nên đường dẫn không đổi.
+type IconCache<T> = HashMap<String, (String, T)>;
+
+/// Ảnh đã giữ, đọc lại khi phiên bản đã cài đổi.
+fn cached<T: Clone>(
+    cache: &mut IconCache<T>,
+    path: &str,
+    version: &str,
+    load: impl FnOnce() -> T,
+) -> T {
+    match cache.get(path) {
+        Some((seen, icon)) if seen == version => icon.clone(),
+        _ => {
+            let icon = load();
+            cache.insert(path.to_string(), (version.to_string(), icon.clone()));
+            icon
+        }
+    }
+}
+
+fn exe_icon(path: &str, version: &str) -> Option<Image> {
     ICONS.with_borrow_mut(|cache| {
-        cache
-            .entry(path.to_string())
-            .or_insert_with(|| {
-                let icon = exe_icon::extract(Path::new(path), ICON_SIZE)?;
-                let buffer = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
-                    &icon.pixels,
-                    icon.width,
-                    icon.height,
-                );
-                Some(Image::from_rgba8(buffer))
-            })
-            .clone()
+        cached(cache, path, version, || {
+            let icon = exe_icon::extract(Path::new(path), ICON_SIZE)?;
+            let buffer = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
+                &icon.pixels,
+                icon.width,
+                icon.height,
+            );
+            Some(Image::from_rgba8(buffer))
+        })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn icon_is_read_again_only_when_the_version_changes() {
+        let mut cache = IconCache::default();
+        assert_eq!(cached(&mut cache, "a.exe", "0.2.0", || "old"), "old");
+        assert_eq!(cached(&mut cache, "a.exe", "0.2.0", || "new"), "old");
+        assert_eq!(cached(&mut cache, "a.exe", "0.3.0", || "new"), "new");
+    }
 }

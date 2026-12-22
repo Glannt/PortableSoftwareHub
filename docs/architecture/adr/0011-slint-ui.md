@@ -22,6 +22,8 @@ PSH là launcher Windows. Tauri + Vue kéo theo WebView2, Node và hai bộ côn
 - **License Slint: Royalty-free 2.0.** Điều kiện: widget `AboutSlint` phải hiện trong màn "Giới thiệu" mở được từ menu cấp cao nhất (Cài đặt → Giới thiệu, có mục riêng trên thanh trái).
 - **API winit là `unstable-winit-030`**, không có cam kết semver; vì vậy ghim Slint chính xác và chỉ nâng bản có chủ đích.
 
+**Sửa đổi 2026-12-22 (owner: tối ưu tốc độ, RAM):** thay "Kính mờ hai lớp" bằng một lớp Mica Alt (`BackdropType::TabbedWindow`) do Windows vẽ, phủ `Theme.window-fill` bán trong suốt. Bỏ đốm gradient và `backdrop-blur`. Windows trước 11 22H2 (build 22621) hoặc renderer software: nền đặc. Cửa sổ nhận theme của app (`sync_window_theme`) để Mica sáng/tối khớp chữ.
+
 ## Consequences
 
 - Một tệp exe, không WebView2/Node; build lần đầu lâu (Skia prebuilt + biên dịch Slint).
