@@ -8,7 +8,7 @@ use crate::{
     services,
     state::AppState,
     view_model::{self, ProductAction},
-    AppWindow, Portal, ProductItem,
+    Admin, AppWindow, Portal, ProductItem,
 };
 use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 use std::{
@@ -33,6 +33,7 @@ pub trait PortalOps: Send + Sync {
     fn install(&self, product_id: String) -> OpFuture<PortalView>;
     fn uninstall(&self, product_id: String) -> OpFuture<PortalView>;
     fn open(&self, product_id: String) -> OpFuture<()>;
+    fn update_hub(&self) -> OpFuture<()>;
 }
 
 struct Services(AppState);
@@ -69,6 +70,10 @@ impl PortalOps for Services {
     fn open(&self, product_id: String) -> OpFuture<()> {
         let state = self.0.clone();
         Box::pin(async move { services::portal_open(&state, product_id).await })
+    }
+    fn update_hub(&self) -> OpFuture<()> {
+        let state = self.0.clone();
+        Box::pin(async move { services::portal_update_hub(&state).await })
     }
 }
 
@@ -269,6 +274,28 @@ pub fn wire_with(window: &AppWindow, rt: &Handle, ops: Arc<dyn PortalOps>) -> Pr
         }
     });
 
+    portal.on_update_hub({
+        let (weak, rt, ops) = (window.as_weak(), rt.clone(), ops.clone());
+        move || {
+            let Some(w) = weak.upgrade() else { return };
+            let (portal, admin) = (w.global::<Portal>(), w.global::<Admin>());
+            if portal.get_busy() || admin.get_busy() {
+                return;
+            }
+            if !admin.get_issued_key().is_empty() {
+                portal.set_error(
+                    "Key kích hoạt vừa cấp chỉ hiện một lần. Hãy gửi key rồi bấm \"Đã gửi, ẩn key\" trước khi cập nhật Hub.".into(),
+                );
+                return;
+            }
+            begin(&w);
+            // Khóa cả trang Quản trị: Hub sắp thoát, không để một thao tác quản trị bị cắt ngang.
+            admin.set_busy(true);
+            portal.set_hub_updating(true);
+            run_async(&rt, weak.clone(), ops.update_hub(), finish_hub_update);
+        }
+    });
+
     portal.on_search({
         let (weak, products) = (window.as_weak(), products.clone());
         move |query| {
@@ -296,6 +323,20 @@ fn begin(w: &AppWindow) -> bool {
     true
 }
 
+/// Bộ cài đang chờ thì thoát ngay, không qua `try_quit` (nó chặn khi `Portal.busy`); lỗi thì mở khóa.
+pub fn finish_hub_update(w: &AppWindow, result: CommandResult<()>) {
+    match result {
+        Ok(()) => w.invoke_save_and_quit(),
+        Err(e) => {
+            let portal = w.global::<Portal>();
+            portal.set_error(view_model::error_message(&e.code).into());
+            portal.set_hub_updating(false);
+            portal.set_busy(false);
+            w.global::<Admin>().set_busy(false);
+        }
+    }
+}
+
 /// Ghi kết quả một thao tác lên `Portal`, rồi mở khóa.
 fn apply_view(w: &AppWindow, products: &Products, result: CommandResult<PortalView>) {
     let portal = w.global::<Portal>();
@@ -319,6 +360,12 @@ fn apply_view(w: &AppWindow, products: &Products, result: CommandResult<PortalVi
                     .unwrap_or_default()
                     .into(),
             );
+            let (version, portable) = view
+                .hub_update
+                .map(|u| (u.version, u.portable))
+                .unwrap_or_default();
+            portal.set_hub_version(version.into());
+            portal.set_hub_portable(portable);
             show_products(w, &view.products, &w.get_query());
             *products.lock().unwrap_or_else(|e| e.into_inner()) = view.products;
         }
@@ -418,6 +465,30 @@ fn exe_icon(path: &str, version: &str) -> Option<Image> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::application::portal::HubUpdate;
+
+    #[test]
+    fn hub_update_follows_the_latest_view() {
+        i_slint_backend_testing::init_no_event_loop();
+        let app = AppWindow::new().unwrap();
+        let portal = app.global::<Portal>();
+        let show = |hub_update| {
+            let view = PortalView {
+                hub_update,
+                ..Default::default()
+            };
+            apply_view(&app, &Products::default(), Ok(view));
+        };
+        show(Some(HubUpdate {
+            version: "9.9.9".into(),
+            portable: true,
+        }));
+        assert_eq!(portal.get_hub_version(), "9.9.9");
+        assert!(portal.get_hub_portable());
+        show(None);
+        assert_eq!(portal.get_hub_version(), "");
+        assert!(!portal.get_hub_portable());
+    }
 
     #[test]
     fn icon_is_read_again_only_when_the_version_changes() {

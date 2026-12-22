@@ -28,6 +28,11 @@ export global Portal {
     // Id sản phẩm đang xem chi tiết; rỗng thì hiện lưới.
     in-out property <string> detail-id;
     in property <bool> busy;
+    // Bản Hub mới; rỗng thì không có dải báo.
+    in property <string> hub-version;
+    // Hub chạy từ bản portable: nút chỉ mở trang tải.
+    in property <bool> hub-portable;
+    in property <bool> hub-updating;
     // Nối hai chiều với ô mật khẩu; Rust xóa ngay khi gửi.
     in-out property <string> password;
     // Mật khẩu mới khi kích hoạt bằng key; Rust xóa ngay khi gửi.
@@ -40,6 +45,7 @@ export global Portal {
     callback open(string);
     callback refresh();
     callback logout();
+    callback update-hub();
     // Ô tìm kiếm đổi chữ.
     callback search(string);
 }

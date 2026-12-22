@@ -4,6 +4,7 @@ import { GlassPanel } from "components/glass-panel.slint";
 import { TitleBar } from "components/title-bar.slint";
 import { NavRail } from "components/nav-rail.slint";
 import { Toast } from "components/toast.slint";
+import { PillButton } from "components/button.slint";
 import { AppsPage, Portal, ProductItem } from "pages/apps.slint";
 import { HomePage, HomeData } from "pages/home.slint";
 import { SettingsPage, SettingsData, GrantRow } from "pages/settings.slint";
@@ -38,6 +39,8 @@ export component AppWindow inherits Window {
     callback toggle-maximize();
     callback minimize();
     callback close-window();
+    // Lưu trạng thái cửa sổ rồi thoát, không hỏi Portal.busy (Hub tự cập nhật).
+    callback save-and-quit();
 
     // Đổi theme thì màu chuyển dần thay vì đổi nền đột ngột: Timer bước Theme.t về đích (~350ms; timer Windows thường 30-40ms/lần).
     // Không dùng `animate` + `changed`: không item nào vẽ đọc property đó nên Slint không
@@ -92,6 +95,45 @@ export component AppWindow inherits Window {
             toggle-maximize => { root.toggle-maximize(); }
             minimize => { root.minimize(); }
             close-window => { root.close-window(); }
+        }
+
+        // Có bản Hub mới: một dải mỏng trên mọi trang, kể cả đăng nhập.
+        if !Portal.loading && Portal.hub-version != "": HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            padding-bottom: 8px;
+
+            GlassPanel {
+                height: 42px;
+
+                HorizontalLayout {
+                    padding: 6px;
+                    padding-left: 16px;
+                    spacing: 12px;
+
+                    Text {
+                        text: "Có bản \{Portal.hub-version} của Hub";
+                        color: Theme.text;
+                        font-size: 13px;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+
+                    PillButton {
+                        compact: true;
+                        text: Portal.hub-updating ? "Đang tải…" : Portal.hub-portable ? "Tải bản mới" : "Cập nhật và mở lại";
+                        enabled: Portal.hub-portable || (!Portal.busy && !Admin.busy);
+                        clicked => {
+                            if (!Portal.hub-portable) {
+                                Portal.update-hub();
+                            } else if (!Platform.open-url("https://github.com/Glannt/PortableSoftwareHub/releases/latest")) {
+                                Portal.error = "Không mở được trình duyệt. Hãy vào github.com/Glannt/PortableSoftwareHub để tải bản mới.";
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         // Chưa đăng nhập (hoặc vé hết hạn): chỉ màn hình đăng nhập, không vào được trang nào.

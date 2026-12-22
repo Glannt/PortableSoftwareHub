@@ -4,7 +4,7 @@ use portable_software_hub_lib::{
     config::ThemeMode,
     error::AppErrorDto,
     ui_bridge::{
-        apps::{wire_with, OpFuture, PortalOps},
+        apps::{finish_hub_update, wire_with, OpFuture, PortalOps},
         settings::{apply_saved_roots, wire_manifest},
         shell::wire as wire_shell,
     },
@@ -95,6 +95,7 @@ struct MockPortal {
     activations: AtomicUsize,
     installs: AtomicUsize,
     refreshes: AtomicUsize,
+    hub_updates: AtomicUsize,
     last_password: Mutex<String>,
 }
 
@@ -141,6 +142,10 @@ impl PortalOps for MockPortal {
         pending()
     }
     fn open(&self, _product_id: String) -> OpFuture<()> {
+        pending()
+    }
+    fn update_hub(&self) -> OpFuture<()> {
+        self.hub_updates.fetch_add(1, Ordering::SeqCst);
         pending()
     }
 }
@@ -610,4 +615,123 @@ fn toast_is_as_tall_as_its_text_not_the_window() {
     let size = toast.size();
     assert!(size.height < 100.0, "toast {}px tall", size.height);
     assert!(size.width <= 520.0);
+}
+
+fn click(app: &AppWindow, label: &str) {
+    ElementHandle::find_by_accessible_label(app, label)
+        .find(|e| e.accessible_role() == Some(AccessibleRole::Button))
+        .unwrap_or_else(|| panic!("no button {label}"))
+        .invoke_accessible_default_action();
+}
+
+#[test]
+fn hub_update_bar_shows_on_every_page_and_fits_the_narrowest_window() {
+    let app = signed_out_app();
+    app.window().set_size(slint::LogicalSize::new(900.0, 600.0));
+    let portal = app.global::<Portal>();
+    let bar = "Có bản 9.9.9 của Hub";
+    assert!(!has_label(&app, "Cập nhật và mở lại"));
+
+    portal.set_hub_version("9.9.9".into());
+    portal.set_loading(true);
+    assert!(!has_label(&app, bar), "chưa hiện khi đang đồng bộ");
+    portal.set_loading(false);
+    assert!(has_label(&app, bar) && has_label(&app, "Đăng nhập"));
+    portal.set_signed_in(true);
+    for page in 0..5 {
+        app.set_page(page);
+        assert!(has_label(&app, bar), "page {page}");
+        let button = ElementHandle::find_by_accessible_label(&app, "Cập nhật và mở lại")
+            .next()
+            .expect("update button");
+        let (pos, size) = (button.absolute_position(), button.size());
+        assert!(pos.x + size.width <= 900.0, "page {page}: {pos:?} {size:?}");
+        assert!(
+            pos.y + size.height <= 110.0,
+            "page {page}: {pos:?} {size:?}"
+        );
+    }
+
+    portal.set_hub_version("".into());
+    assert!(!has_label(&app, "Cập nhật và mở lại"));
+}
+
+#[test]
+fn hub_update_runs_once_and_locks_portal_and_admin() {
+    let app = app();
+    let (_rt, mock) = wired(&app);
+    let (portal, admin) = (app.global::<Portal>(), app.global::<Admin>());
+    let updates = || mock.hub_updates.load(Ordering::SeqCst);
+    portal.set_hub_version("9.9.9".into());
+
+    portal.set_busy(true);
+    portal.invoke_update_hub();
+    portal.set_busy(false);
+    admin.set_busy(true);
+    portal.invoke_update_hub();
+    admin.set_busy(false);
+    assert_eq!(updates(), 0, "đang bận thì không làm gì");
+
+    admin.set_issued_key("ABCD-EFGH-IJKL-MNOP".into());
+    click(&app, "Cập nhật và mở lại");
+    assert_eq!(updates(), 0);
+    assert!(portal.get_error().contains("Key kích hoạt"));
+    assert_eq!(admin.get_issued_key(), "ABCD-EFGH-IJKL-MNOP");
+    assert!(!portal.get_busy());
+    admin.set_issued_key("".into());
+
+    click(&app, "Cập nhật và mở lại");
+    portal.invoke_update_hub();
+    assert_eq!(updates(), 1);
+    assert!(portal.get_busy() && admin.get_busy());
+    assert_eq!(portal.get_error(), "");
+    assert!(has_label(&app, "Đang tải…"));
+}
+
+#[test]
+fn portable_hub_opens_the_download_page_instead_of_updating() {
+    let app = app();
+    let (_rt, mock) = wired(&app);
+    let portal = app.global::<Portal>();
+    portal.set_hub_version("9.9.9".into());
+    portal.set_hub_portable(true);
+    click(&app, "Tải bản mới");
+    assert_eq!(mock.hub_updates.load(Ordering::SeqCst), 0);
+    // Backend test nhận URL: `open-url` trả true nên không có câu lỗi.
+    assert_eq!(portal.get_error(), "");
+    assert!(!portal.get_busy());
+}
+
+#[test]
+fn hub_quits_only_after_the_setup_has_started() {
+    let app = app();
+    let path = std::env::temp_dir().join(format!("psh-hub-update-{}.toml", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    wire_shell(&app, ThemeMode::System, path.clone());
+    let (portal, admin) = (app.global::<Portal>(), app.global::<Admin>());
+    let lock = || {
+        portal.set_busy(true);
+        portal.set_hub_updating(true);
+        admin.set_busy(true);
+    };
+
+    lock();
+    finish_hub_update(
+        &app,
+        Err(AppErrorDto {
+            code: "PORTAL_HUB_UPDATE_FAILED".into(),
+            message: String::new(),
+            retryable: false,
+            details: None,
+        }),
+    );
+    assert!(!path.exists(), "lỗi thì không thoát");
+    assert!(portal.get_error().contains("Hub chưa được cập nhật"));
+    assert!(!portal.get_busy() && !portal.get_hub_updating() && !admin.get_busy());
+
+    // Lưu cửa sổ nghĩa là đã đi đường thoát, dù Portal đang bận.
+    lock();
+    finish_hub_update(&app, Ok(()));
+    assert!(path.exists());
+    std::fs::remove_file(&path).unwrap();
 }

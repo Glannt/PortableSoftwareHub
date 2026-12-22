@@ -47,6 +47,9 @@ pub fn error_message(code: &str) -> String {
             "Không ghi được vào thư mục Ứng dụng nên chưa cài gì. Hãy kiểm tra ổ đĩa, hoặc chọn thư mục khác trong Cài đặt > Thư mục lưu trữ.".into()
         }
         "PORTAL_UNINSTALL_FAILED" => "Gỡ cài đặt không hoàn tất. Hãy thử lại.".into(),
+        "PORTAL_HUB_UPDATE_FAILED" => {
+            "Không chạy được bộ cài nên Hub chưa được cập nhật. Hãy thử lại.".into()
+        }
         "PORTAL_ACTIVATION_FAILED" => {
             "Key kích hoạt không đúng, đã dùng hoặc đã hết hạn. Hãy hỏi quản trị viên key mới."
                 .into()
