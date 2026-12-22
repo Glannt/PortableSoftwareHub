@@ -2,7 +2,11 @@
 //! Bộ cài chỉ chạy khi: manifest qua `verify_manifest` với khóa phát hành trong danh mục,
 //! SHA-256 tệp tải về khớp manifest, Authenticode không hỏng. Argv cố định (`/S`), không shell;
 //! cài mới thêm thư mục đích do Hub tính (`/D=`), manifest không cho switch hay đường dẫn.
-use super::{audit, deliver_tickets, invalid, is_device_name, load_catalog, load_session};
+use super::{
+    audit, deliver_tickets,
+    hub_update::{hub_asset, is_hub},
+    invalid, is_device_name, load_catalog, load_session,
+};
 use crate::{
     application::provider,
     config::ProviderConfig,
@@ -39,6 +43,8 @@ const MAX_INSTALLER_BYTES: usize = 512 * 1024 * 1024;
 pub const INSTALL_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(300);
 const VERIFY_TIMEOUT_MS: u64 = 30_000;
 const INSTALL_TIMEOUT_MS: u64 = 600_000;
+/// Bộ cài Hub thoát trong khoảng này là hỏng: đúng ra nó còn chờ Hub đóng.
+const DETACHED_GRACE: Duration = Duration::from_secs(1);
 pub const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -81,6 +87,10 @@ pub trait AppHost: Send + Sync {
         argv: Vec<String>,
         install_dir: Option<PathBuf>,
     ) -> impl Future<Output = AppResult<i64>> + Send;
+    /// Chạy bộ cài tách rời, sống tiếp sau khi Hub thoát. Lỗi nếu không chạy được hoặc thoát ngay.
+    fn run_detached(&self, argv: Vec<String>) -> impl Future<Output = AppResult<()>> + Send;
+    /// Tệp chạy của chính Hub.
+    fn current_exe(&self) -> Option<PathBuf>;
     /// Mở app (không đối số, không shell, không chờ).
     fn launch(&self, exe: &Path) -> AppResult<()>;
 }
@@ -136,6 +146,32 @@ impl AppHost for WindowsHost {
             nsis_install_dir: install_dir,
         })
         .await
+    }
+
+    /// Không qua `run_cli`: lệnh ở đó bị giết khi Hub thoát.
+    async fn run_detached(&self, argv: Vec<String>) -> AppResult<()> {
+        let (executable, args) = argv
+            .split_first()
+            .ok_or_else(|| AppError::Validation("argv rỗng".into()))?;
+        let mut child = std::process::Command::new(executable)
+            .args(args)
+            .spawn()
+            .map_err(|error| {
+                tracing::warn!(%error, "hub setup did not start");
+                PortalError::HubUpdateFailed
+            })?;
+        tokio::time::sleep(DETACHED_GRACE).await;
+        match child.try_wait()? {
+            None => Ok(()),
+            Some(status) => {
+                tracing::warn!(%status, "hub setup exited at once");
+                Err(PortalError::HubUpdateFailed.into())
+            }
+        }
+    }
+
+    fn current_exe(&self) -> Option<PathBuf> {
+        std::env::current_exe().ok()
     }
 
     fn launch(&self, exe: &Path) -> AppResult<()> {
@@ -242,8 +278,13 @@ pub async fn refresh_latest(
     for product in &catalog.products {
         match fetch_manifest(http, product).await {
             Ok(m) => {
+                let asset = if is_hub(product) {
+                    hub_asset(&m)
+                } else {
+                    pick_asset(&m)
+                };
                 let latest = Latest {
-                    has_asset: pick_asset(&m).is_some(),
+                    has_asset: asset.is_some(),
                     version: m.version,
                 };
                 cache
@@ -259,6 +300,7 @@ pub async fn refresh_latest(
     Ok(())
 }
 
+/// Sản phẩm cài/mở/gỡ được theo id. Hub không nằm trong số này: nó có đường cập nhật riêng.
 async fn find_product(
     pool: &SqlitePool,
     root: &VerifyingKey,
@@ -270,7 +312,7 @@ async fn find_product(
     let product = catalog
         .products
         .iter()
-        .find(|p| p.id.to_string() == product_id)
+        .find(|p| p.id.to_string() == product_id && !is_hub(p))
         .cloned()
         .ok_or_else(|| AppError::NotFound(format!("Không có sản phẩm `{product_id}`.")))?;
     Ok((catalog, product))
@@ -353,13 +395,7 @@ async fn install_inner(
         Some(_) => None,
         None => Some(new_install_dir(apps_root, &product.display_name).await?),
     };
-    let bytes = http.get_bytes(&asset.url, MAX_INSTALLER_BYTES).await?;
-    let actual = sha256_hex(&bytes);
-    meta["sha256"] = json!(actual);
-    // Kiểm hash trước khi ghi đĩa: tệp lệch không bao giờ nằm trong staging.
-    if !hash_matches(&actual, &asset.sha256) {
-        return Err(PortalError::DocumentInvalid("bộ cài không khớp SHA-256".into()).into());
-    }
+    let bytes = download_checked(http, asset, meta).await?;
     let dir = staging_root.join("portal").join(new_id());
     let staged = dir.join("installer-setup.exe");
     tokio::fs::create_dir_all(&dir).await?;
@@ -383,13 +419,30 @@ async fn install_inner(
     Ok(())
 }
 
-/// `file` nằm trong `dir`, không phân biệt hoa thường, tên ngắn 8.3 hay junction.
+/// Tải bộ cài và kiểm SHA-256. Người gọi ghi đĩa sau: tệp lệch không bao giờ nằm trong staging.
+pub(super) async fn download_checked(
+    http: &impl PortalHttp,
+    asset: &Asset,
+    meta: &mut Value,
+) -> AppResult<Vec<u8>> {
+    let bytes = http.get_bytes(&asset.url, MAX_INSTALLER_BYTES).await?;
+    let actual = sha256_hex(&bytes);
+    meta["sha256"] = json!(actual);
+    if !hash_matches(&actual, &asset.sha256) {
+        return Err(PortalError::DocumentInvalid("bộ cài không khớp SHA-256".into()).into());
+    }
+    Ok(bytes)
+}
+
+/// Đường dẫn để so sánh: không phân biệt hoa thường, tên ngắn 8.3 hay junction.
+pub(super) fn real_path(path: &Path) -> PathBuf {
+    let path = path.canonicalize().unwrap_or_else(|_| path.into());
+    PathBuf::from(path.to_string_lossy().to_lowercase())
+}
+
+/// `file` nằm trong `dir` (so theo `real_path`).
 fn is_under(file: &Path, dir: &Path) -> bool {
-    let real = |path: &Path| {
-        let path = path.canonicalize().unwrap_or_else(|_| path.into());
-        PathBuf::from(path.to_string_lossy().to_lowercase())
-    };
-    real(file).starts_with(real(dir))
+    real_path(file).starts_with(real_path(dir))
 }
 
 /// Tên thư mục của app trong `Apps`: tên hiển thị bỏ các ký tự Windows không cho dùng.
@@ -440,10 +493,10 @@ async fn new_install_dir(apps_root: &Path, display_name: &str) -> AppResult<Path
     }
 }
 
-async fn run_verified(
+/// Chặn bộ cài có chữ ký Authenticode hỏng.
+pub(super) async fn check_signature(
     host: &impl AppHost,
     staged: &Path,
-    install_dir: Option<PathBuf>,
     meta: &mut Value,
 ) -> AppResult<()> {
     let signature = host.signature(staged).await?;
@@ -454,6 +507,16 @@ async fn run_verified(
             PortalError::DocumentInvalid("chữ ký số của bộ cài không hợp lệ".into()).into(),
         );
     }
+    Ok(())
+}
+
+async fn run_verified(
+    host: &impl AppHost,
+    staged: &Path,
+    install_dir: Option<PathBuf>,
+    meta: &mut Value,
+) -> AppResult<()> {
+    check_signature(host, staged, meta).await?;
     let argv = silent_argv(InstallerKind::Nsis, &staged.to_string_lossy());
     if host.run_installer(argv, install_dir).await? != 0 {
         return Err(PortalError::InstallFailed.into());
@@ -531,4 +594,4 @@ pub async fn uninstall(
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

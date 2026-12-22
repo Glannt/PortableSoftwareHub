@@ -4,6 +4,7 @@ Unicode true
 !include MUI2.nsh
 !include LogicLib.nsh
 !include WinVer.nsh
+!include FileFunc.nsh
 !include x64.nsh
 
 !define APP "Portable Software Hub"
@@ -36,9 +37,12 @@ VIAddVersionKey /LANG=${LANG_VIETNAMESE} "FileVersion" "${VERSION}"
 VIAddVersionKey /LANG=${LANG_VIETNAMESE} "FileDescription" "Bộ cài ${APP}"
 VIAddVersionKey /LANG=${LANG_VIETNAMESE} "LegalCopyright" "${APP}"
 
-; Thử lại trong khoảng 5 giây: phần mềm diệt virus hay giữ tệp vừa ghi trong chốc lát. Còn lỗi thì cờ Errors vẫn bật.
-!macro Retry command
-  ${For} $1 1 20
+; "1" khi Hub tự cập nhật (/S /RELAUNCH): chờ Hub đóng lâu hơn, xong thì mở lại Hub.
+Var Relaunch
+
+; Thử lại mỗi 250 ms. Còn lỗi thì cờ Errors vẫn bật.
+!macro RetryTimes times command
+  ${For} $1 1 ${times}
     ClearErrors
     ${command}
     ${IfNot} ${Errors}
@@ -47,6 +51,11 @@ VIAddVersionKey /LANG=${LANG_VIETNAMESE} "LegalCopyright" "${APP}"
     Sleep 250
     SetErrors ; ${Errors} ở trên đã xóa cờ khi đọc.
   ${Next}
+!macroend
+
+; Khoảng 5 giây: phần mềm diệt virus hay giữ tệp vừa ghi trong chốc lát.
+!macro Retry command
+  !insertmacro RetryTimes 20 `${command}`
 !macroend
 
 !macro RetryOrAbort command text
@@ -96,7 +105,35 @@ Function .onInit
       StrCpy $INSTDIR $0
     ${EndIf}
   ${EndIf}
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/RELAUNCH" $1
+  ${IfNot} ${Errors}
+  ${AndIf} ${Silent}
+    StrCpy $Relaunch 1
+    ; 55 giây ở đây và 5 giây trong RefuseWhileRunning: Hub vừa chạy bộ cài này và đang tự thoát.
+    ${If} ${FileExists} "$INSTDIR\${EXE}"
+      !insertmacro RetryTimes 220 `FileOpen $0 "$INSTDIR\${EXE}" a`
+      ${IfNot} ${Errors}
+        FileClose $0
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
   !insertmacro RefuseWhileRunning
+FunctionEnd
+
+Function .onInstSuccess
+  ${If} $Relaunch == 1
+    Exec '"$INSTDIR\${EXE}"'
+  ${EndIf}
+FunctionEnd
+
+; Cài lỗi sau khi Hub đã đóng: người dùng vẫn phải có lại Hub. Hết giờ chờ ở .onInit thì không tới đây.
+Function .onInstFailed
+  ${If} $Relaunch == 1
+  ${AndIf} ${FileExists} "$INSTDIR\${EXE}"
+    Exec '"$INSTDIR\${EXE}"'
+  ${EndIf}
 FunctionEnd
 
 Function un.onInit

@@ -479,6 +479,12 @@ async fn deliver_skips_symlinked_inbox_path() {
 /// Máy không cài app nào (view không chạm registry thật).
 struct NoApps;
 impl AppHost for NoApps {
+    async fn run_detached(&self, _: Vec<String>) -> AppResult<()> {
+        unreachable!()
+    }
+    fn current_exe(&self) -> Option<std::path::PathBuf> {
+        None
+    }
     fn installed_app(&self, _: &str) -> Option<InstalledApp> {
         None
     }

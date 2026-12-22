@@ -86,4 +86,5 @@ Ngoại lệ về format: lỗi portal dùng mã chữ `PORTAL_*` (ổn định,
 | `PORTAL_SIGNED_OUT` | Chưa đăng nhập (kể cả làm mới trả 401: phiên PSH bị xóa) | Không | Đăng nhập |
 | `PORTAL_INSTALL_FAILED` | Cài đặt không hoàn tất (bộ cài thoát khác 0, hoặc sau khi cài không thấy đúng phiên bản trong khóa Uninstall, tệp chạy không có hoặc nằm ngoài thư mục đã yêu cầu) | Không | Thử lại; tệp tạm đã bị xóa |
 | `PORTAL_APPS_DIR_UNUSABLE` | Thư mục Ứng dụng (`storage.apps`) không tuyệt đối, có ký tự cấm, thiếu ổ đĩa hoặc không ghi được, hoặc `<tên app>` trong đó đã là một tệp; chưa tải và chưa chạy gì | Không | Kiểm tra ổ đĩa hoặc đổi thư mục trong Cài đặt |
+| `PORTAL_HUB_UPDATE_FAILED` | Bộ cài Hub không chạy được, thoát ngay trong 1 giây, hoặc Hub không chạy từ thư mục đã cài; Hub vẫn mở, chưa đổi gì | Không | Thử lại, hoặc tải bộ cài từ trang phát hành |
 | `PORTAL_UNINSTALL_FAILED` | Gỡ cài đặt không hoàn tất (bộ gỡ thoát khác 0, hoặc sau 60 giây khóa Uninstall vẫn còn) | Không | Thử lại, hoặc gỡ trong Settings của Windows |

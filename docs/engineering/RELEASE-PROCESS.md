@@ -42,16 +42,48 @@ Phiên bản đọc từ `app/Cargo.toml`, không nhập lại ở đâu. Script
 - Gỡ cài đặt luôn giữ dữ liệu trong `%APPDATA%\PortableSoftwareHub` và `%USERPROFILE%\PortableHub` (thư mục sau có khóa phát hành riêng).
 - Bộ cài chưa ký số nên SmartScreen có thể cảnh báo: chọn **More info > Run anyway** (**Thông tin thêm > Vẫn chạy**). Ghi bước này vào GitHub Release note.
 
-## 4. Release gate
+## 4. Ký manifest và Hub tự cập nhật
+
+Hub đã cài tìm bản mới của chính nó qua `https://github.com/Glannt/PortableSoftwareHub/releases/latest/download/manifest.json` (ADR-0012). **Mỗi release phải có `manifest.json`**: thiếu tệp này thì mọi Hub không thấy bản mới cho tới release sau.
+
+1. Tải artifact `installer` từ CI của đúng commit phát hành, giải nén.
+2. Chạy (cần PowerShell 7; `keytool` build từ repo `portal-kit`):
+
+   ```powershell
+   pwsh scripts/sign-release.ps1 -Setup <thư mục>\portable-software-hub_<x.y.z>_x64-setup.exe -ReleaseKey <khóa phát hành của Hub> -Keytool <keytool.exe>
+   ```
+
+   Script đối chiếu tên tệp, `ProductVersion` và `.sha256`, ghi `manifest.json` cạnh bộ cài và in lệnh `gh release create`. Script không đọc hay in khóa, không tự phát hành.
+3. Chủ sản phẩm chạy lệnh đã in. Không đánh dấu pre-release: `releases/latest` bỏ qua pre-release. Repo phải công khai thì Hub mới tải được.
+
+### Mục Hub trong danh mục (làm một lần)
+
+Trang Quản trị > Sản phẩm > thêm mới:
+
+| Trường | Giá trị |
+|---|---|
+| Id | `portable-software-hub` |
+| Tên | `Portable Software Hub` |
+| appDataId | `com.glannt.portable-software-hub` |
+| Manifest URL | `https://github.com/Glannt/PortableSoftwareHub/releases/latest/download/manifest.json` |
+| Quyền, vai trò mẫu | để trống |
+
+Khóa phát hành của Hub là khóa được tạo khi thêm mục này. **Chỉ thêm mục sau khi mọi máy đã lên bản có tính năng tự cập nhật**: Hub cũ sẽ hiện Hub như một app thường, có cả nút Gỡ.
+
+### `/RELAUNCH`
+
+Hub chạy bộ cài với `/S /RELAUNCH` (không có `/S` thì `/RELAUNCH` không có tác dụng). Bộ cài chờ Hub đóng tối đa 60 giây rồi cài và mở lại Hub; cài lỗi thì vẫn mở lại Hub. Hết giờ chờ thì thoát `2`, không đổi gì và không mở thêm Hub, ví dụ khi đang mở hai Hub cùng lúc: đóng hết rồi bấm cập nhật lại.
+
+## 5. Release gate
 
 Không tag release nếu chưa pass 15 item trong [`../qa/ACCEPTANCE-CRITERIA.md`](../qa/ACCEPTANCE-CRITERIA.md) §3. Người release phải điền checklist vào GitHub Release (link tới file AC).
 
-## 5. Rollback release
+## 6. Rollback release
 
 - Giữ artifact 2 bản gần nhất; nếu lỗi nghiêm trọng, revert tag + publish note "known issue", không xóa release đã công bố.
 - Lỗi update engine nghiêm trọng → remote kill-switch disable provider/strategy qua config bundled (không gỡ cài đặt tự động).
 
-## 6. Post-release
+## 7. Post-release
 
 - Theo dõi issue template: `scanner`, `provider`, `update`, `privacy`.
 - Không có telemetry; thu thập log chỉ khi user chủ động đính kèm (đã redact).

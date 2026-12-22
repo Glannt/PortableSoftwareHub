@@ -285,7 +285,8 @@ pub async fn permission_choices(
         }
     }
     if let Some(catalog) = super::load_catalog(pool, root).await? {
-        for p in catalog.products {
+        // Hub không cấp quyền dùng: ai cũng có nó.
+        for p in catalog.products.into_iter().filter(|p| !super::is_hub(p)) {
             for info in &p.permissions {
                 perms.push(PermChoice {
                     permission: format!("{}:{}", p.id, info.code),

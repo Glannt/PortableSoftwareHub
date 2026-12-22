@@ -98,6 +98,12 @@ Events đã emit: `scan://progress`, `scan://completed`, `scan://cancelled`, `sc
 - Dev dependencies có advisory từ chain `vitest`/`vite`; prod deps sạch. Review trước M7.
 - Performance baseline là giả thuyết, chưa đo thực tế (M7).
 
+## 6a. Hub tự cập nhật (ADR-0012) — `IN_REVIEW`
+
+- Code: `application/portal/hub_update.rs`, `AppHost::run_detached`, dải báo trong `app.slint`, `/RELAUNCH` trong `installer/hub.nsi`, `scripts/sign-release.ps1`.
+- Tắt cho tới khi danh mục có mục `portable-software-hub` (thêm lúc nào: `RELEASE-PROCESS.md` §4).
+- Phần `/RELAUNCH` của bộ cài chỉ được kiểm bằng `scripts/test-installer.ps1` trên CI. Chưa thử trọn vòng tải, thoát, cài, mở lại với một release thật.
+
 ## 6b. Portal first-party (CR-020: PSH-100, PSH-101) — `IN_REVIEW`
 
 > Cập nhật 2026-12-15, nhánh `feature/portal-first-party` (PR #1). ADR-0010 Accepted.

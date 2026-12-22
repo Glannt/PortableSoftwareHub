@@ -10,7 +10,7 @@ pub mod view_model;
 pub mod window_layout;
 pub mod window_state;
 
-use application::{provider, storage};
+use application::{portal, provider, storage};
 use state::AppState;
 
 slint::include_modules!();
@@ -29,6 +29,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let roots = config.storage.clone();
     rt.block_on(storage::ensure_roots(&pool, &roots))?;
     rt.block_on(provider::seed_builtins(&pool))?;
+    rt.block_on(portal::clean_hub_staging(&roots.downloads.join("staging")));
 
     tracing::info!(?db_path, ?config_path, "backend initialized");
 

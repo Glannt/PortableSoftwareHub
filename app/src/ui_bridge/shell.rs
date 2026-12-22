@@ -118,6 +118,10 @@ pub fn wire(window: &AppWindow, theme: ThemeMode, state_path: PathBuf) {
             let _ = slint::quit_event_loop();
         })
     };
+    window.on_save_and_quit({
+        let save_and_quit = save_and_quit.clone();
+        move || save_and_quit()
+    });
     // Thoát lúc portal đang chạy sẽ giết installer giữa chừng (kill_on_drop) nên chặn lại.
     let try_quit: Rc<dyn Fn() -> CloseRequestResponse> = {
         let weak = window.as_weak();
