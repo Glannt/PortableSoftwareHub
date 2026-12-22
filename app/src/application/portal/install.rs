@@ -49,6 +49,17 @@ pub struct InstalledApp {
     pub uninstaller: Option<PathBuf>,
 }
 
+impl InstalledApp {
+    /// App còn trên đĩa thật. Khóa Uninstall mà tệp chạy đã mất (thư mục bị xóa tay, cài hỏng) thì coi là
+    /// chưa cài. Khóa không ghi `DisplayIcon` thì xét theo bộ gỡ, để không cài chồng một bản khác.
+    pub fn is_present(&self) -> bool {
+        self.exe
+            .as_ref()
+            .or(self.uninstaller.as_ref())
+            .is_some_and(|file| file.is_file())
+    }
+}
+
 /// Bản mới nhất theo manifest đã kiểm. Chỉ giữ trong bộ nhớ: mở PSH khi mất mạng thì chưa có,
 /// lần làm mới kế tiếp điền lại; danh mục và app đã cài vẫn hiện.
 #[derive(Debug, Clone)]
@@ -60,6 +71,7 @@ pub type LatestCache = Arc<Mutex<HashMap<String, Latest>>>;
 
 /// Cổng tới Windows (registry, Authenticode, chạy tiến trình); test thay bằng bản giả.
 pub trait AppHost: Send + Sync {
+    /// Khóa Uninstall của app, kể cả khi tệp đã mất (xem `InstalledApp::is_present`).
     fn installed_app(&self, display_name: &str) -> Option<InstalledApp>;
     /// Trạng thái Authenticode theo `parse_authenticode_output`.
     fn signature(&self, file: &Path) -> impl Future<Output = AppResult<&'static str>> + Send;
@@ -289,7 +301,10 @@ pub async fn install(
             "Tài khoản không có quyền dùng sản phẩm này.".into(),
         ));
     }
-    let from = host.installed_app(&product.display_name).map(|a| a.version);
+    let from = host
+        .installed_app(&product.display_name)
+        .filter(InstalledApp::is_present)
+        .map(|a| a.version);
     let mut meta = json!({ "product": product_id, "from": from });
     let result = install_inner(http, host, &product, apps_root, staging_root, &mut meta).await;
     if result.is_ok() {
@@ -322,7 +337,9 @@ async fn install_inner(
 ) -> AppResult<()> {
     let manifest = fetch_manifest(http, product).await?;
     meta["to"] = json!(manifest.version);
-    let installed = host.installed_app(&product.display_name);
+    let installed = host
+        .installed_app(&product.display_name)
+        .filter(InstalledApp::is_present);
     if installed
         .as_ref()
         .is_some_and(|a| a.version == manifest.version)
@@ -348,15 +365,31 @@ async fn install_inner(
     tokio::fs::create_dir_all(&dir).await?;
     let result = async {
         tokio::fs::write(&staged, &bytes).await?;
-        run_verified(host, &staged, install_dir, meta).await
+        run_verified(host, &staged, install_dir.clone(), meta).await
     }
     .await;
     let _ = tokio::fs::remove_dir_all(&dir).await;
     result?;
-    match host.installed_app(&product.display_name) {
-        Some(a) if a.version == manifest.version => Ok(()),
-        _ => Err(PortalError::InstallFailed.into()),
+    // NSIS chạy im lặng thoát 0 và vẫn ghi khóa dù không chép được tệp: phải thấy tệp chạy đúng chỗ.
+    let done = host
+        .installed_app(&product.display_name)
+        .filter(|a| a.version == manifest.version)
+        .and_then(|a| a.exe)
+        .filter(|exe| exe.is_file())
+        .is_some_and(|exe| install_dir.is_none_or(|dir| is_under(&exe, &dir)));
+    if !done {
+        return Err(PortalError::InstallFailed.into());
     }
+    Ok(())
+}
+
+/// `file` nằm trong `dir`, không phân biệt hoa thường, tên ngắn 8.3 hay junction.
+fn is_under(file: &Path, dir: &Path) -> bool {
+    let real = |path: &Path| {
+        let path = path.canonicalize().unwrap_or_else(|_| path.into());
+        PathBuf::from(path.to_string_lossy().to_lowercase())
+    };
+    real(file).starts_with(real(dir))
 }
 
 /// Tên thư mục của app trong `Apps`: tên hiển thị bỏ các ký tự Windows không cho dùng.
@@ -392,7 +425,14 @@ async fn new_install_dir(apps_root: &Path, display_name: &str) -> AppResult<Path
         Ok::<_, std::io::Error>(root)
     };
     match probe.await {
-        Ok(root) => Ok(root.join(name)),
+        Ok(root) => {
+            let dir = root.join(name);
+            // Có sẵn mà không phải thư mục (tệp, liên kết hỏng): NSIS sẽ lặng lẽ cài sang ổ C.
+            if dir.symlink_metadata().is_ok() && !dir.is_dir() {
+                return Err(PortalError::AppsDirUnusable.into());
+            }
+            Ok(dir)
+        }
         Err(e) => {
             tracing::warn!(error = %e, "apps folder is not writable");
             Err(PortalError::AppsDirUnusable.into())
