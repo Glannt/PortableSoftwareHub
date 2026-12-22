@@ -68,6 +68,17 @@ fn theme_switch_fades_background() {
 }
 
 #[test]
+fn close_button_fits_the_narrowest_window() {
+    let app = app();
+    app.window().set_size(slint::LogicalSize::new(900.0, 600.0));
+    let close = ElementHandle::find_by_accessible_label(&app, "Đóng")
+        .next()
+        .expect("close button");
+    let right = close.absolute_position().x + close.size().width;
+    assert!(right <= 900.0, "nút Đóng kết thúc ở {right}px");
+}
+
+#[test]
 fn window_is_opaque_without_mica() {
     let app = app();
     let theme = app.global::<Theme>();
