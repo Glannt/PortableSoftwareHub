@@ -63,6 +63,8 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo build --release        # target/release/portable-software-hub.exe
 ```
 
+Bản phát hành là bộ cài và zip portable, không phải riêng tệp exe. Build bằng `pwsh scripts/build-installer.ps1` từ thư mục gốc, xem [`docs/engineering/RELEASE-PROCESS.md`](docs/engineering/RELEASE-PROCESS.md) §3.
+
 ## Bước tiếp theo
 
 Triển khai **M4 — Catalog & Strategy Runtime**: search/list releases, download staging, update strategy ranking có adapter thật. Xem [`docs/backlog/MILESTONES.md`](docs/backlog/MILESTONES.md) và [`docs/architecture/PROVIDER-ARCHITECTURE.md`](docs/architecture/PROVIDER-ARCHITECTURE.md).

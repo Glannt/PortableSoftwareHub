@@ -27,7 +27,7 @@ D:\PortableHub\
 └── Logs\
 ```
 
-Root được cấu hình qua `config.toml` / `storage_locations`, không hardcode. Installer dùng `%APPDATA%`; portable build dùng thư mục kế bên exe.
+Root được cấu hình qua `config.toml` / `storage_locations`, không hardcode. Bản cài và bản portable dùng chung `%APPDATA%\PortableSoftwareHub` và `%USERPROFILE%\PortableHub`.
 
 ## 2. Managed vs Adopted
 
