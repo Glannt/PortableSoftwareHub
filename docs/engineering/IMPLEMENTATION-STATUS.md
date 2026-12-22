@@ -94,7 +94,7 @@ Events đã emit: `scan://progress`, `scan://completed`, `scan://cancelled`, `sc
 - Chưa có backup/restore, rollback engine, portable `current` atomic swap; `update_jobs` có state đầy đủ nhưng pipeline M4 mới đi `queued → verifying → applying → completed/failed/cancelled` (bỏ qua `backup/validating/rolled_back`). Không hứa rollback cho installer tùy ý.
 - Chưa có import/export profile, ArtCraft, DBX, usage tracking ghi dữ liệu (M6).
 - Icon launcher: brand asset `app/ui/icons/app.svg` (cửa sổ, taskbar); `app/icons/*` tạo bằng `npx tauri icon app/ui/icons/app.svg`, `icon.ico` nhúng vào exe qua `build.rs` (winresource).
-- Chưa có portable build riêng (M7); hiện chỉ có installer MSI + NSIS.
+- Có bộ cài NSIS và zip portable, build bằng `scripts/build-installer.ps1` (xem `RELEASE-PROCESS.md` §3); chưa ký số, chưa phát hành.
 - Dev dependencies có advisory từ chain `vitest`/`vite`; prod deps sạch. Review trước M7.
 - Performance baseline là giả thuyết, chưa đo thực tế (M7).
 

@@ -23,6 +23,23 @@
 | AC-17 | ArtCraft: launcher ≠ app; không duplicate; dùng launcher capability; không update trực tiếp app do launcher quản lý; không báo success khi mới mở launcher | US-901/902 |
 | AC-18 | DBX: nhận diện đúng client; đọc path/version khi có metadata; resolve release đáng tin; không ghi đè connection config; không migration khi rõ user data = unknown | US-903/904 |
 
+### AC-01: bộ cài và bản portable
+
+Cách build, lệnh kiểm tra và cài im lặng (`/S`): [`../engineering/RELEASE-PROCESS.md`](../engineering/RELEASE-PROCESS.md) §3.
+
+| Cách kiểm | Tiêu chí |
+|---|---|
+| Tự động (`scripts/test-installer.ps1`) | Cài `/S` thoát `0`; đúng exe và 3 DLL runtime, phiên bản, mục trong Apps, shortcut Start Menu và Desktop |
+| Tự động | Nâng cấp thay exe, không tạo lại shortcut Desktop đã xóa |
+| Tự động | Exe đang chạy: cài và gỡ `/S` thoát `2`, không đổi gì, tiến trình vẫn sống |
+| Tự động | Gỡ xóa hết những gì đã cài, giữ tệp lạ trong thư mục cài; hai thư mục dữ liệu không đổi |
+| Tự động | Zip portable chứa đúng exe và 3 DLL runtime; `.sha256` khớp |
+| Tay | Tài khoản Windows thường cài được, không hiện UAC; SmartScreen: **More info > Run anyway** |
+| Tay | Chữ trên bộ cài và trình gỡ là tiếng Việt, không lỗi dấu, không bị cắt; trang gỡ nói rõ dữ liệu được giữ |
+| Tay | Hub đang chạy: hiện thông báo; Retry hiện lại, đóng Hub rồi Retry thì tiếp tục, Cancel không đổi gì |
+| Tay | Ô "Chạy Portable Software Hub" được chọn sẵn và mở Hub; bỏ chọn thì không mở |
+| Tay | Máy Windows 10 chưa có runtime Visual C++: bản cài và bản portable đều mở được |
+
 ## 2. Mapping sang docs thiết kế
 
 | AC | Doc |
