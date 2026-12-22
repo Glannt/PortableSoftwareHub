@@ -32,14 +32,18 @@ function Invoke-UninstallInPlace {
 }
 
 # Antivirus holds freshly written files for a moment. That must not look like a running Hub.
-function Invoke-WhileFilesAreScanned($file, $arguments) {
+function Invoke-WhileFilesAreScanned($file, $arguments, $links = @()) {
     $locks = $exeName, 'msvcp140.dll' | ForEach-Object { [IO.File]::Open((Join-Path $dir $_), 'Open', 'Read', 'Read') }
+    $linkLocks = $links | ForEach-Object { [IO.File]::Open($_, 'Open', 'Read', 'Read') }
     try {
         $process = Start-Process $file -ArgumentList $arguments -PassThru
         $null = $process.Handle # Windows PowerShell loses ExitCode without this.
         Start-Sleep -Seconds 2
     } finally {
         $locks | ForEach-Object { $_.Dispose() }
+        # Held longer: the uninstaller only reaches the shortcuts once the program files are free.
+        if ($linkLocks) { Start-Sleep -Seconds 2 }
+        $linkLocks | ForEach-Object { $_.Dispose() }
     }
     $process.WaitForExit()
     $process.ExitCode
@@ -142,7 +146,7 @@ try {
 
     Assert ((Invoke-Setup) -eq 0) 'second install: exit code 0'
     Assert-Installed 'second install' $true
-    Assert ((Invoke-WhileFilesAreScanned (Join-Path $dir 'uninstall.exe') "/S _?=$dir") -eq 0) 'second uninstall over briefly locked files: exit code 0'
+    Assert ((Invoke-WhileFilesAreScanned (Join-Path $dir 'uninstall.exe') "/S _?=$dir" @($startLink, $desktopLink)) -eq 0) 'second uninstall over briefly locked files: exit code 0'
     Assert ((Get-ChildItem -LiteralPath $dir -Force).Name -join ',' -eq 'foreign.txt,uninstall.exe') 'second uninstall: program files gone'
     Assert (-not (Test-Path $key)) 'second uninstall: Apps entry gone'
     Assert (-not ((Test-Path -LiteralPath $startLink) -or (Test-Path -LiteralPath $desktopLink))) 'second uninstall: shortcuts gone'

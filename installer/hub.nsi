@@ -149,9 +149,9 @@ Section Uninstall
   !insertmacro Remove "msvcp140.dll"
   !insertmacro Remove "vcruntime140.dll"
   !insertmacro Remove "vcruntime140_1.dll"
-  Delete "$SMPROGRAMS\${APP}.lnk"
-  Delete "$DESKTOP\${APP}.lnk"
-  ; Không dừng khi lỗi: chạy với _?= thì trình gỡ không tự xóa được chính nó.
+  ; Từ đây không dừng khi lỗi: exe đã xóa rồi, và chạy với _?= thì trình gỡ không tự xóa được chính nó.
+  !insertmacro Retry `Delete "$SMPROGRAMS\${APP}.lnk"`
+  !insertmacro Retry `Delete "$DESKTOP\${APP}.lnk"`
   !insertmacro Retry `Delete "$INSTDIR\uninstall.exe"`
   RMDir "$INSTDIR"
   DeleteRegKey HKCU "${KEY}"
