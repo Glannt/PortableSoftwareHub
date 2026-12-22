@@ -73,6 +73,8 @@ pub struct PortalView {
     /// Vé có `portal:owner` hoặc `portal:products`: thấy trang Sản phẩm.
     pub can_manage_products: bool,
     pub products: Vec<ProductView>,
+    /// Bản Hub mới hơn bản đang chạy.
+    pub hub_update: Option<HubUpdate>,
 }
 
 fn invalid(e: LicenseError) -> PortalError {
@@ -237,7 +239,7 @@ pub async fn revoke_delivered(
         return Ok(0);
     };
     let mut told = Vec::new();
-    for p in &catalog.products {
+    for p in catalog.products.iter().filter(|p| !is_hub(p)) {
         let base = appdata.join(&p.app_data_id);
         let licenses = base.join("licenses");
         let inbox = licenses.join("inbox");
@@ -410,9 +412,11 @@ pub async fn view(
     }
     if let Some(catalog) = load_catalog(pool, root).await? {
         let latest = latest.lock().expect("latest cache poisoned").clone();
+        view.hub_update = hub_update::available(&catalog, &latest, host);
         view.products = catalog
             .products
             .into_iter()
+            .filter(|p| !is_hub(p))
             .map(|p| {
                 let entry = host.installed_app(&p.display_name);
                 // Gỡ thì xét theo khóa: còn bộ gỡ là còn dọn được, dù tệp chạy đã mất.
@@ -515,7 +519,8 @@ pub async fn deliver_tickets(
 ) -> DeliveryReport {
     let mut report = DeliveryReport::default();
     for p in &catalog.products {
-        let eligible = safe_dir_name(&p.app_data_id)
+        let eligible = !is_hub(p)
+            && safe_dir_name(&p.app_data_id)
             && permissions.iter().any(|x| x.product == p.id)
             && installed(p);
         let base = appdata.join(&p.app_data_id);
@@ -605,7 +610,10 @@ pub async fn sync(
 }
 
 pub mod admin;
+mod hub_update;
 mod install;
+use hub_update::is_hub;
+pub use hub_update::{clean_hub_staging, update_hub, HubUpdate};
 pub use install::{
     exe_from_command, exe_from_display_icon, fetch_manifest, install, installed_app, open,
     pick_asset, refresh_latest, uninstall, AppHost, InstalledApp, Latest, LatestCache, WindowsHost,

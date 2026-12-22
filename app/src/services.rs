@@ -211,6 +211,15 @@ pub async fn portal_install(
     portal_view(state).await
 }
 
+/// Tải, kiểm và chạy bộ cài Hub; `Ok` thì giao diện phải thoát Hub để bộ cài ghi được tệp.
+pub async fn portal_update_hub(state: &AppState) -> CommandResult<()> {
+    let root = portal::root_key()?;
+    let http = ReqwestPortalHttp::new(portal::INSTALL_DOWNLOAD_TIMEOUT).map_err(AppError::from)?;
+    let host = portal_host(state).await;
+    let staging = state.config.read().await.storage.downloads.join("staging");
+    Ok(portal::update_hub(&state.pool, &http, &host, &root, &staging).await?)
+}
+
 /// Gỡ app đã cài bằng bộ gỡ của nó (không cần phiên), rồi trả danh sách mới.
 pub async fn portal_uninstall(
     state: &AppState,

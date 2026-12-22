@@ -1,3 +1,4 @@
+import { ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { GlassPanel } from "../components/glass-panel.slint";
 import { PillButton } from "../components/button.slint";
@@ -10,116 +11,125 @@ export component SignInPage inherits Rectangle {
     // false: Đăng nhập; true: Kích hoạt bằng key.
     in-out property <bool> activating;
     property <bool> new-password-ok: Portal.new-password.character-count >= 8 && Portal.new-password == confirm.text;
+    property <length> form-area-height: Math.max(root.height, form.preferred-height + 24px);
 
-    GlassPanel {
-        width: 400px;
-        height: form.preferred-height;
+    // Form kích hoạt cao hơn chỗ còn lại khi cửa sổ nhỏ nhất có thêm dải báo bản Hub mới: cho cuộn.
+    ScrollView {
+        content-width: root.width;
+        content-height: root.form-area-height;
 
-        form := VerticalLayout {
-            padding: 24px;
-            spacing: 12px;
+        panel := GlassPanel {
+            x: (root.width - self.width) / 2;
+            y: (root.form-area-height - self.height) / 2;
+            width: 400px;
+            height: form.preferred-height;
 
-            Text {
-                text: root.activating ? "Kích hoạt tài khoản" : "Đăng nhập";
-                color: Theme.text;
-                font-size: 20px;
-                font-weight: 600;
-                accessible-role: none;
-            }
+            form := VerticalLayout {
+                padding: 24px;
+                spacing: 12px;
 
-            Text {
-                text: root.activating
-                    ? "Nhập key quản trị viên gửi cho bạn và đặt mật khẩu mới."
-                    : "Đăng nhập một lần ở Hub để mở mọi ứng dụng của bạn.";
-                color: Theme.text-muted;
-                font-size: 13px;
-                wrap: word-wrap;
-            }
-
-            account := TextField {
-                label: "Tài khoản";
-                enabled: !Portal.busy;
-            }
-
-            if !root.activating: TextField {
-                label: "Mật khẩu";
-                input-type: password;
-                enabled: !Portal.busy;
-                text <=> Portal.password;
-                accepted => { Portal.login(account.text, Portal.password); }
-            }
-
-            key := TextField {
-                visible: root.activating;
-                height: root.activating ? self.preferred-height : 0;
-                label: "Key kích hoạt";
-                enabled: !Portal.busy;
-            }
-
-            if root.activating: TextField {
-                label: "Mật khẩu mới";
-                input-type: password;
-                enabled: !Portal.busy;
-                text <=> Portal.new-password;
-            }
-
-            confirm := TextField {
-                visible: root.activating;
-                height: root.activating ? self.preferred-height : 0;
-                label: "Nhập lại mật khẩu mới";
-                input-type: password;
-                enabled: !Portal.busy;
-            }
-
-            if root.activating && Portal.new-password != "" && !root.new-password-ok: Text {
-                text: "Mật khẩu cần ít nhất 8 ký tự và hai ô phải giống nhau.";
-                color: Theme.text-muted;
-                font-size: 12px;
-                wrap: word-wrap;
-            }
-
-            // Mỗi nút một hàng, rộng hết form.
-            VerticalLayout {
-                spacing: 8px;
-
-                if !root.activating: PillButton {
-                    horizontal-stretch: 1;
-                    text: Portal.busy ? "Đang đăng nhập…" : "Đăng nhập";
-                    enabled: !Portal.busy && account.text != "" && Portal.password != "";
-                    clicked => { Portal.login(account.text, Portal.password); }
+                Text {
+                    text: root.activating ? "Kích hoạt tài khoản" : "Đăng nhập";
+                    color: Theme.text;
+                    font-size: 20px;
+                    font-weight: 600;
+                    accessible-role: none;
                 }
 
-                if root.activating: PillButton {
-                    horizontal-stretch: 1;
-                    text: Portal.busy ? "Đang kích hoạt…" : "Kích hoạt";
-                    enabled: !Portal.busy && account.text != "" && key.text != "" && root.new-password-ok;
-                    clicked => {
-                        Portal.activate(account.text, key.text, Portal.new-password);
-                        key.text = "";
-                        confirm.text = "";
-                    }
+                Text {
+                    text: root.activating
+                        ? "Nhập key quản trị viên gửi cho bạn và đặt mật khẩu mới."
+                        : "Đăng nhập một lần ở Hub để mở mọi ứng dụng của bạn.";
+                    color: Theme.text-muted;
+                    font-size: 13px;
+                    wrap: word-wrap;
                 }
 
-                PillButton {
-                    horizontal-stretch: 1;
-                    text: root.activating ? "Quay lại đăng nhập" : "Kích hoạt bằng key";
-                    primary: false;
+                account := TextField {
+                    label: "Tài khoản";
                     enabled: !Portal.busy;
-                    clicked => {
-                        root.activating = !root.activating;
-                        Portal.password = "";
-                        Portal.new-password = "";
-                        key.text = "";
-                        confirm.text = "";
+                }
+
+                if !root.activating: TextField {
+                    label: "Mật khẩu";
+                    input-type: password;
+                    enabled: !Portal.busy;
+                    text <=> Portal.password;
+                    accepted => { Portal.login(account.text, Portal.password); }
+                }
+
+                key := TextField {
+                    visible: root.activating;
+                    height: root.activating ? self.preferred-height : 0;
+                    label: "Key kích hoạt";
+                    enabled: !Portal.busy;
+                }
+
+                if root.activating: TextField {
+                    label: "Mật khẩu mới";
+                    input-type: password;
+                    enabled: !Portal.busy;
+                    text <=> Portal.new-password;
+                }
+
+                confirm := TextField {
+                    visible: root.activating;
+                    height: root.activating ? self.preferred-height : 0;
+                    label: "Nhập lại mật khẩu mới";
+                    input-type: password;
+                    enabled: !Portal.busy;
+                }
+
+                if root.activating && Portal.new-password != "" && !root.new-password-ok: Text {
+                    text: "Mật khẩu cần ít nhất 8 ký tự và hai ô phải giống nhau.";
+                    color: Theme.text-muted;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
+
+                // Mỗi nút một hàng, rộng hết form.
+                VerticalLayout {
+                    spacing: 8px;
+
+                    if !root.activating: PillButton {
+                        horizontal-stretch: 1;
+                        text: Portal.busy ? "Đang đăng nhập…" : "Đăng nhập";
+                        enabled: !Portal.busy && account.text != "" && Portal.password != "";
+                        clicked => { Portal.login(account.text, Portal.password); }
+                    }
+
+                    if root.activating: PillButton {
+                        horizontal-stretch: 1;
+                        text: Portal.busy ? "Đang kích hoạt…" : "Kích hoạt";
+                        enabled: !Portal.busy && account.text != "" && key.text != "" && root.new-password-ok;
+                        clicked => {
+                            Portal.activate(account.text, key.text, Portal.new-password);
+                            key.text = "";
+                            confirm.text = "";
+                        }
+                    }
+
+                    PillButton {
+                        horizontal-stretch: 1;
+                        text: root.activating ? "Quay lại đăng nhập" : "Kích hoạt bằng key";
+                        primary: false;
+                        enabled: !Portal.busy;
+                        clicked => {
+                            root.activating = !root.activating;
+                            Portal.password = "";
+                            Portal.new-password = "";
+                            key.text = "";
+                            confirm.text = "";
+                        }
                     }
                 }
-            }
 
-            Text {
-                text: "Hub chỉ kết nối tới máy chủ cấp phép và địa chỉ có trong tài liệu đã ký.";
-                color: Theme.text-muted;
-                font-size: 12px;
-                wrap: word-wrap;
+                Text {
+                    text: "Hub chỉ kết nối tới máy chủ cấp phép và địa chỉ có trong tài liệu đã ký.";
+                    color: Theme.text-muted;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
             }
         }
     }

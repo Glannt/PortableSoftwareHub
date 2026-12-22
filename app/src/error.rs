@@ -92,6 +92,8 @@ pub enum PortalError {
     AppsDirUnusable,
     #[error("Gỡ cài đặt không hoàn tất.")]
     UninstallFailed,
+    #[error("Hub chưa được cập nhật.")]
+    HubUpdateFailed,
     #[error("Key kích hoạt không đúng, đã dùng hoặc đã hết hạn.")]
     ActivationFailed,
     #[error("Dữ liệu gửi lên không hợp lệ.")]
@@ -114,6 +116,7 @@ impl PortalError {
             Self::InstallFailed => "PORTAL_INSTALL_FAILED",
             Self::AppsDirUnusable => "PORTAL_APPS_DIR_UNUSABLE",
             Self::UninstallFailed => "PORTAL_UNINSTALL_FAILED",
+            Self::HubUpdateFailed => "PORTAL_HUB_UPDATE_FAILED",
             Self::ActivationFailed => "PORTAL_ACTIVATION_FAILED",
             Self::BadRequest => "PORTAL_BAD_REQUEST",
             Self::Forbidden => "PORTAL_FORBIDDEN",

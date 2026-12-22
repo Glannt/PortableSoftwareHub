@@ -10,18 +10,18 @@ use uuid::Uuid;
 
 const MANIFEST_URL: &str = "https://example.test/manifest.json";
 const ASSET_URL: &str = "https://example.test/so-cai_1.2.0_x64-setup.exe";
-const INSTALLER: &[u8] = b"fake installer bytes";
+pub const INSTALLER: &[u8] = b"fake installer bytes";
 
-fn now() -> DateTime<Utc> {
+pub fn now() -> DateTime<Utc> {
     "2026-12-14T00:00:00Z".parse().unwrap()
 }
-fn key(seed: u8) -> SigningKey {
+pub fn key(seed: u8) -> SigningKey {
     SigningKey::from_bytes(&[seed; 32])
 }
-fn root() -> VerifyingKey {
+pub fn root() -> VerifyingKey {
     key(1).verifying_key()
 }
-fn cert() -> IssuerCert {
+pub fn cert() -> IssuerCert {
     let scope: Vec<PermissionScope> =
         vec!["portal:*".parse().unwrap(), "acc-soft:*".parse().unwrap()];
     issue_cert(
@@ -85,9 +85,9 @@ fn good_manifest() -> Vec<u8> {
 }
 
 /// HTTP giả cho tài liệu: URL → bytes; mọi URL khác là lỗi test.
-struct Docs(HashMap<&'static str, Vec<u8>>);
+pub struct Docs(HashMap<&'static str, Vec<u8>>);
 impl Docs {
-    fn new(items: &[(&'static str, Vec<u8>)]) -> Self {
+    pub fn new(items: &[(&'static str, Vec<u8>)]) -> Self {
         Self(items.iter().cloned().collect())
     }
 }
@@ -108,7 +108,13 @@ impl PortalHttp for Docs {
 }
 
 #[derive(Default)]
-struct Host {
+pub struct Host {
+    /// Khóa Uninstall của chính Hub và tệp Hub đang chạy.
+    pub hub: Option<InstalledApp>,
+    pub running: Option<PathBuf>,
+    /// Bộ cài Hub không chạy được hoặc thoát ngay.
+    pub setup_dies: bool,
+    pub detached: Mutex<Vec<Vec<String>>>,
     installed: Mutex<Option<InstalledApp>>,
     /// Bản đã cài sau khi bộ cài chạy xong.
     after_install: Option<InstalledApp>,
@@ -126,7 +132,7 @@ struct Host {
     uninstall_removes: bool,
 }
 impl Host {
-    fn signed(signature: &'static str) -> Self {
+    pub fn signed(signature: &'static str) -> Self {
         Self {
             signature,
             after_install: Some(InstalledApp {
@@ -137,12 +143,15 @@ impl Host {
             ..Self::default()
         }
     }
-    fn runs(&self) -> Vec<Vec<String>> {
+    pub fn runs(&self) -> Vec<Vec<String>> {
         self.runs.lock().unwrap().clone()
     }
 }
 impl AppHost for Host {
     fn installed_app(&self, display_name: &str) -> Option<InstalledApp> {
+        if display_name == "PortableSoftwareHub" {
+            return self.hub.clone();
+        }
         assert_eq!(display_name, "Sổ Cái");
         self.installed.lock().unwrap().clone()
     }
@@ -190,24 +199,35 @@ impl AppHost for Host {
         }
         Ok(self.exit_code)
     }
+    async fn run_detached(&self, argv: Vec<String>) -> AppResult<()> {
+        assert_eq!(std::fs::read(&argv[0]).unwrap(), INSTALLER);
+        self.detached.lock().unwrap().push(argv);
+        if self.setup_dies {
+            return Err(PortalError::HubUpdateFailed.into());
+        }
+        Ok(())
+    }
+    fn current_exe(&self) -> Option<PathBuf> {
+        self.running.clone()
+    }
     fn launch(&self, exe: &Path) -> AppResult<()> {
         self.launched.lock().unwrap().push(exe.to_path_buf());
         Ok(())
     }
 }
 
-struct Env {
-    pool: SqlitePool,
+pub struct Env {
+    pub pool: SqlitePool,
     dir: tempfile::TempDir,
 }
 impl Env {
-    fn apps(&self) -> PathBuf {
+    pub fn apps(&self) -> PathBuf {
         self.dir.path().join("Apps")
     }
-    fn staging(&self) -> PathBuf {
+    pub fn staging(&self) -> PathBuf {
         self.dir.path().join("staging")
     }
-    fn appdata(&self) -> PathBuf {
+    pub fn appdata(&self) -> PathBuf {
         self.dir.path().join("appdata")
     }
     fn inbox_ticket(&self) -> PathBuf {
@@ -250,7 +270,7 @@ impl Env {
 }
 
 /// DB có phiên (vé có permission acc-soft khi `perms` không rỗng) và danh mục ký.
-async fn env(perms: &[&str]) -> Env {
+pub async fn env(perms: &[&str]) -> Env {
     let dir = tempfile::tempdir().unwrap();
     let pool = crate::infrastructure::database::init_pool(&dir.path().join("t.db"))
         .await
