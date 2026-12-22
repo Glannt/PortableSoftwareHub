@@ -14,7 +14,8 @@ Name "${APP}"
 BrandingText "${APP} ${VERSION}"
 OutFile "${OUT_FILE}"
 RequestExecutionLevel user
-InstallDir "$LOCALAPPDATA\Programs\PortableSoftwareHub"
+; Để trống để .onInit phân biệt được có /D= hay không.
+InstallDir ""
 SetCompressor /SOLID lzma
 
 !define MUI_ICON "${ICON}"
@@ -85,6 +86,15 @@ Function .onInit
     MessageBox MB_OK|MB_ICONSTOP "${APP} cần Windows 10 64-bit trở lên." /SD IDOK
     SetErrorLevel 2
     Quit
+  ${EndIf}
+  ; Không có /D=: nâng cấp ngay trong thư mục đã cài, thư mục đó không còn thì dùng mặc định.
+  ${If} $INSTDIR == ""
+    StrCpy $INSTDIR "$LOCALAPPDATA\Programs\PortableSoftwareHub"
+    ReadRegStr $0 HKCU "${KEY}" "InstallLocation"
+    ${If} $0 != ""
+    ${AndIf} ${FileExists} "$0\*.*"
+      StrCpy $INSTDIR $0
+    ${EndIf}
   ${EndIf}
   !insertmacro RefuseWhileRunning
 FunctionEnd

@@ -22,8 +22,8 @@ function Assert($ok, $what) {
 
 function Get-Sha($path) { (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash }
 
-function Invoke-Setup {
-    (Start-Process $setup -ArgumentList "/S /D=$dir" -Wait -PassThru).ExitCode
+function Invoke-Setup($arguments = "/S /D=$dir") {
+    (Start-Process $setup -ArgumentList $arguments -Wait -PassThru).ExitCode
 }
 
 # With _?= the uninstaller runs in place, so its exit code is the real one (it cannot delete itself then).
@@ -123,6 +123,10 @@ try {
     Assert ((Invoke-Setup) -eq 0) 'upgrade: exit code 0'
     Assert-Installed 'upgrade' $true
 
+    Assert ((Invoke-Setup '/S') -eq 0) 'upgrade without /D: exit code 0'
+    Assert-Installed 'upgrade without /D' $true
+    Assert (-not (Test-Path -LiteralPath $realDir)) 'upgrade without /D: default folder not used'
+
     Remove-Item -LiteralPath $desktopLink
     Assert ((Invoke-WhileFilesAreScanned $setup "/S /D=$dir") -eq 0) 'reinstall over briefly locked files: exit code 0'
     Assert-Installed 'reinstall' $false
@@ -143,6 +147,18 @@ try {
     Assert (-not (Test-Path $key)) 'second uninstall: Apps entry gone'
     Assert (-not ((Test-Path -LiteralPath $startLink) -or (Test-Path -LiteralPath $desktopLink))) 'second uninstall: shortcuts gone'
 
+    # An entry whose folder is gone or not recorded must not decide where the Hub goes.
+    foreach ($stale in (Join-Path $dir 'missing'), '') {
+        New-Item $key -Force | Out-Null
+        Set-ItemProperty $key InstallLocation $stale
+        Assert ((Invoke-Setup '/S') -eq 0) "stale InstallLocation '$stale': exit code 0"
+        Assert ((Get-ItemProperty $key).InstallLocation -eq $realDir) 'stale InstallLocation: entry points to the default folder'
+        Assert ((Get-Sha (Join-Path $realDir $exeName)) -eq (Get-Sha $builtExe)) 'stale InstallLocation: exe is in the default folder'
+        Assert (-not (Test-Path -LiteralPath (Join-Path $dir 'missing'))) 'stale InstallLocation: old folder not recreated'
+        Assert ((Start-Process (Join-Path $realDir 'uninstall.exe') -ArgumentList "/S _?=$realDir" -Wait -PassThru).ExitCode -eq 0) 'stale InstallLocation: uninstall exits 0'
+        Remove-Item -LiteralPath $realDir -Recurse
+    }
+
     Assert ((Get-DataState) -eq $dataBefore) 'data folders untouched'
 
     # The portable zip must hold exactly the same program files as the setup.
@@ -160,7 +176,7 @@ try {
 } finally {
     if ($running -and -not $running.HasExited) { $running.Kill(); $running.WaitForExit() }
     # Everything below was absent when the test started, so it belongs to the test.
-    foreach ($path in $key, $startLink, $desktopLink, $dir) {
+    foreach ($path in $key, $startLink, $desktopLink, $realDir, $dir) {
         if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
     }
     foreach ($data in $seededDirs) {
