@@ -5,21 +5,33 @@ import { PopupPanel } from "popup-panel.slint";
 import { Portal, NotificationItem } from "../pages/apps.slint";
 import { Admin } from "../pages/admin.slint";
 
-// Nút cập nhật của một thông báo; bấm là đã đọc. Hub bản portable thì chỉ mở trang tải.
+// Nút cập nhật của một thông báo; việc cập nhật bắt đầu thì mới tính là đã đọc. Hub bản portable thì chỉ mở trang tải.
 export component NoticeUpdateButton inherits PillButton {
     in property <NotificationItem> notice;
+    callback started();
+
+    function mark-started() {
+        Portal.mark-read(root.notice.app.id, root.notice.version);
+        root.started();
+    }
 
     text: !root.notice.hub ? "Cập nhật" : Portal.hub-updating ? "Đang tải…" : Portal.hub-portable ? "Tải bản mới" : "Cập nhật và mở lại";
     enabled: root.notice.hub
         ? Portal.hub-portable || (!Portal.busy && !Admin.busy)
         : !Portal.busy;
     clicked => {
-        Portal.mark-read(root.notice.app.id, root.notice.version);
         if (!root.notice.hub) {
             Portal.install(root.notice.app.id);
+            root.mark-started();
         } else if (!Portal.hub-portable) {
             Portal.update-hub();
-        } else if (!Platform.open-url("https://github.com/Glannt/PortableSoftwareHub/releases/latest")) {
+            // Còn key kích hoạt chưa gửi thì Hub từ chối: vẫn chưa đọc.
+            if (Portal.hub-updating) {
+                root.mark-started();
+            }
+        } else if (Platform.open-url("https://github.com/Glannt/PortableSoftwareHub/releases/latest")) {
+            root.mark-started();
+        } else {
             Portal.error = "Không mở được trình duyệt. Hãy vào github.com/Glannt/PortableSoftwareHub để tải bản mới.";
         }
     }
@@ -59,6 +71,7 @@ component TabButton inherits Rectangle {
 component NoticeRow inherits VerticalLayout {
     in property <NotificationItem> notice;
     callback show-detail();
+    callback update-started();
 
     padding-top: 6px;
     padding-bottom: 10px;
@@ -89,6 +102,7 @@ component NoticeRow inherits VerticalLayout {
         if root.notice.can-update: NoticeUpdateButton {
             compact: true;
             notice: root.notice;
+            started => { root.update-started(); }
         }
 
         PillButton {
@@ -118,7 +132,7 @@ export component NotificationBell inherits IconButton {
         background: Theme.accent;
 
         number := Text {
-            text: Portal.unread-count > 9 ? "9+" : Portal.unread-count;
+            text: Portal.unread-badge();
             color: Theme.accent-text;
             font-size: 10px;
             font-weight: 700;
@@ -178,6 +192,8 @@ export component NotificationBell inherits IconButton {
                         for notice in Portal.notifications: VerticalLayout {
                             if notice.read == panel.show-read: NoticeRow {
                                 notice: notice;
+                                // Dòng vừa thành đã đọc: đi theo nó để còn thấy "Đang tải…".
+                                update-started => { panel.show-read = true; }
                                 show-detail => {
                                     // Đóng sau cùng: đóng là hủy luôn dòng đang chạy hàm này.
                                     root.show-notice(notice.app.id, notice.version);

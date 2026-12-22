@@ -751,6 +751,10 @@ fn bell_is_on_every_screen_but_the_startup_sync_and_counts_unread_only() {
         app.set_page(page);
         assert!(has_label(&app, bell), "page {page}");
     }
+    for (unread, badge) in [(9, "9"), (10, "9+")] {
+        portal.set_unread_count(unread);
+        assert_eq!(portal.invoke_unread_badge(), badge);
+    }
     portal.set_unread_count(0);
     assert!(has_label(&app, "Thông báo"));
     assert_eq!(badges(), 0);
@@ -831,8 +835,7 @@ fn app_update_from_the_bell_installs_and_marks_read() {
     assert_eq!(mock.installs.load(Ordering::SeqCst), 1);
     assert_eq!(*mock.marked_read.lock().unwrap(), [key("so-cai", "2.0.0")]);
     assert!(app.global::<Portal>().get_busy());
-    // Đang bận: nút mờ, bấm nữa không cài lần hai.
-    select_tab(&app, "Đã đọc");
+    // Tự sang tab "Đã đọc" theo dòng vừa bấm. Đang bận: nút mờ, bấm nữa không cài lần hai.
     let button = ElementHandle::find_by_accessible_label(&app, "Cập nhật")
         .next()
         .unwrap();
@@ -920,9 +923,15 @@ fn hub_update_runs_once_and_locks_portal_and_admin() {
     assert!(!portal.get_busy());
     admin.set_issued_key("".into());
 
-    // Lần bấm đầu đã đánh dấu đã đọc.
-    select_tab(&app, "Đã đọc");
+    assert!(
+        mock.marked_read.lock().unwrap().is_empty(),
+        "bị từ chối thì vẫn chưa đọc"
+    );
     click(&app, "Cập nhật và mở lại");
+    assert_eq!(
+        *mock.marked_read.lock().unwrap(),
+        [key("portable-software-hub", "9.9.9")]
+    );
     portal.invoke_update_hub();
     assert_eq!(updates(), 1);
     assert!(portal.get_busy() && admin.get_busy());
@@ -953,7 +962,6 @@ fn portable_hub_opens_the_download_page_instead_of_updating() {
     assert_eq!(portal.get_error(), "");
     assert!(!portal.get_busy());
 
-    select_tab(&app, "Đã đọc");
     click(&app, "Xem chi tiết");
     click(&app, "Xem ghi chú phát hành");
     assert_eq!(

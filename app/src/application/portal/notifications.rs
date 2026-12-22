@@ -6,7 +6,7 @@ use super::{
 };
 use crate::error::AppResult;
 use serde::Serialize;
-use sqlx::SqlitePool;
+use sqlx::{SqliteConnection, SqlitePool};
 
 const HUB_NAME: &str = "Portable Software Hub";
 /// shortcut: bản còn cài được mà bị đẩy khỏi đây thì lần làm mới sau báo lại như mới;
@@ -20,6 +20,8 @@ pub enum NotificationStatus {
     Installed,
     Superseded,
     NotInstalled,
+    /// Chưa biết bản mới nhất, hoặc bản đó không có bộ cài.
+    Unknown,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -34,7 +36,7 @@ pub struct Notification {
     pub created_at: i64,
     pub read: bool,
     pub status: NotificationStatus,
-    /// Đúng bản đang được mời cài. `Available` mà chưa có cờ này: Hub chưa tải được manifest.
+    /// Đúng bản đang được mời cài.
     pub can_update: bool,
 }
 
@@ -115,13 +117,21 @@ pub async fn sync_notifications(
     .bind(HUB_PRODUCT_ID)
     .fetch_all(&mut *tx)
     .await?;
-    tx.commit().await?;
 
     let mut shown: Vec<Notification> = Vec::new();
     for row in rows {
         let has_newer = shown.iter().any(|n| n.product_id == row.product_id);
-        shown.extend(resolve(row, view, has_newer));
+        let Some(mut n) = resolve(row, view, has_newer) else {
+            continue;
+        };
+        // Cài xong (kể cả bằng nút ở thẻ app) thì không còn gì để nhắc, gỡ ra sau đó cũng vậy.
+        if !n.read && n.status == NotificationStatus::Installed {
+            mark_read(&mut tx, &n.product_id, &n.version, now).await?;
+            n.read = true;
+        }
+        shown.push(n);
     }
+    tx.commit().await?;
     Ok(shown)
 }
 
@@ -149,11 +159,10 @@ fn resolve(row: Row, view: &PortalView, has_newer: bool) -> Option<Notification>
         _ if has_newer || latest.is_some_and(|l| l != row.version) => {
             NotificationStatus::Superseded
         }
-        _ => NotificationStatus::Available,
+        _ => NotificationStatus::Unknown,
     };
     Some(Notification {
-        // Cài xong (kể cả bằng nút ở thẻ app) thì không còn gì để nhắc.
-        read: row.read_at.is_some() || status == NotificationStatus::Installed,
+        read: row.read_at.is_some(),
         product_id: row.product_id,
         version: row.version,
         display_name: row.display_name,
@@ -173,17 +182,27 @@ pub async fn mark_notifications_read(
 ) -> AppResult<()> {
     let mut tx = pool.begin().await?;
     for (id, version) in keys {
-        sqlx::query(
-            "UPDATE notifications SET read_at = ? \
-             WHERE product_id = ? AND version = ? AND read_at IS NULL",
-        )
-        .bind(now)
-        .bind(id)
-        .bind(version)
-        .execute(&mut *tx)
-        .await?;
+        mark_read(&mut tx, id, version, now).await?;
     }
     tx.commit().await?;
+    Ok(())
+}
+
+async fn mark_read(
+    conn: &mut SqliteConnection,
+    id: &str,
+    version: &str,
+    now: i64,
+) -> AppResult<()> {
+    sqlx::query(
+        "UPDATE notifications SET read_at = ? \
+         WHERE product_id = ? AND version = ? AND read_at IS NULL",
+    )
+    .bind(now)
+    .bind(id)
+    .bind(version)
+    .execute(conn)
+    .await?;
     Ok(())
 }
 

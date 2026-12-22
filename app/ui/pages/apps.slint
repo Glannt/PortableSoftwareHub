@@ -44,6 +44,10 @@ export global Portal {
     // Mới nhất trước; gồm cả đã đọc.
     in property <[NotificationItem]> notifications;
     in property <int> unread-count;
+    // Chữ trong ô số trên chuông.
+    public pure function unread-badge() -> string {
+        return self.unread-count > 9 ? "9+" : self.unread-count;
+    }
     // Thông báo đang mở ở trang chi tiết.
     in-out property <string> notice-id;
     in-out property <string> notice-version;

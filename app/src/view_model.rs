@@ -134,6 +134,7 @@ pub fn notification_status(status: NotificationStatus) -> &'static str {
         NotificationStatus::Installed => "Đã cài",
         NotificationStatus::Superseded => "Đã có bản mới hơn",
         NotificationStatus::NotInstalled => "Chưa cài",
+        NotificationStatus::Unknown => "Chưa kiểm tra được",
     }
 }
 

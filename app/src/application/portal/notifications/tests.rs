@@ -140,16 +140,12 @@ async fn status_follows_what_is_installed_now() {
     let mut removed = app("a", "1.0.0", "1.1.0");
     removed.installed_version = None;
     removed.can_update = false;
-    // Mở Hub khi mất mạng: chưa biết bản mới nhất, chưa mời cài được.
-    let mut offline = app("a", "1.0.0", "1.1.0");
-    offline.latest_version = None;
-    offline.can_update = false;
     for (product, status, can_update, read) in [
         (app("a", "1.0.0", "1.1.0"), Available, true, false),
         (app("a", "1.1.0", "1.1.0"), Installed, false, true),
         (app("a", "1.10.0", "1.10.0"), Installed, false, true),
-        (removed, NotInstalled, false, false),
-        (offline, Available, false, false),
+        // Gỡ ra sau khi đã cài: vẫn là đã đọc.
+        (removed, NotInstalled, false, true),
     ] {
         let list = sync_notifications(&pool, &view(vec![product]), 2)
             .await
@@ -159,6 +155,30 @@ async fn status_follows_what_is_installed_now() {
             (list[0].status, list[0].can_update, list[0].read),
             (status, can_update, read)
         );
+    }
+}
+
+#[tokio::test]
+async fn an_update_that_cannot_be_checked_is_not_called_available() {
+    let (pool, _dir) = pool().await;
+    let offered = with_hub(view(vec![app("a", "1.0.0", "1.1.0")]), "99.0.0");
+    sync_notifications(&pool, &offered, 1).await.unwrap();
+    // Mở Hub khi mất mạng: chưa biết bản mới nhất.
+    let mut offline = app("a", "1.0.0", "1.1.0");
+    offline.latest_version = None;
+    offline.can_update = false;
+    // Manifest không có bộ cài.
+    let mut no_installer = app("a", "1.0.0", "1.1.0");
+    no_installer.can_update = false;
+    for product in [offline, no_installer] {
+        let list = sync_notifications(&pool, &view(vec![product]), 2)
+            .await
+            .unwrap();
+        let got: Vec<_> = list
+            .iter()
+            .map(|n| (n.status, n.can_update, n.read))
+            .collect();
+        assert_eq!(got, [(Unknown, false, false); 2]);
     }
 }
 
