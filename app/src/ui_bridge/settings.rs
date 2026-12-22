@@ -1,6 +1,6 @@
 //! Trang Cài đặt: theme, thư mục lưu trữ, quyền riêng tư, quyền provider, kiểm manifest.
 
-use super::run_async;
+use super::{run_async, shell};
 use crate::{
     config::{self, StorageRoots, ThemeMode},
     domain::provider::{ProviderCapability, ProviderDescriptor, ProviderGrantRequest},
@@ -26,6 +26,7 @@ pub fn wire(window: &AppWindow, rt: &Handle, state: &AppState) {
                 _ => ThemeMode::System,
             };
             w.global::<Theme>().set_mode(mode.clamp(0, 2));
+            shell::sync_window_theme(&w);
             let state = state.clone();
             run_async(
                 &rt,
