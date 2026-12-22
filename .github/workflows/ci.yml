@@ -16,7 +16,7 @@ jobs:
     env:
       PORTAL_KIT_TOKEN: ${{ secrets.PORTAL_KIT_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # license-format nằm trong repo private Glannt/portal-kit (ADR-0010).
       - name: Access portal-kit
         if: env.PORTAL_KIT_TOKEN != ''
@@ -37,7 +37,7 @@ jobs:
     env:
       PORTAL_KIT_TOKEN: ${{ secrets.PORTAL_KIT_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Access portal-kit
         if: env.PORTAL_KIT_TOKEN != ''
         run: git config --global url."https://x-access-token:$env:PORTAL_KIT_TOKEN@github.com/Glannt/portal-kit".insteadOf "https://github.com/Glannt/portal-kit"
@@ -47,7 +47,7 @@ jobs:
           workspaces: app
       - run: scripts/build-installer.ps1
       - run: scripts/test-installer.ps1
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: installer
           path: app/target/installer/
