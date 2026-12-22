@@ -449,15 +449,19 @@ pub async fn view(
     Ok(view)
 }
 
-/// `appDataId` đi vào đường dẫn: chỉ nhận `[A-Za-z0-9._-]`, không bắt đầu/kết thúc bằng `.`, không `..`.
-fn safe_dir_name(name: &str) -> bool {
+/// Tên thiết bị Windows (`CON`, `COM1.txt`, …) không dùng làm tên thư mục được.
+fn is_device_name(name: &str) -> bool {
     const RESERVED: [&str; 4] = ["CON", "PRN", "AUX", "NUL"];
     let stem = name.split('.').next().unwrap_or(name).to_ascii_uppercase();
-    let device = RESERVED.contains(&stem.as_str())
+    RESERVED.contains(&stem.as_str())
         || (stem.len() == 4
             && (stem.starts_with("COM") || stem.starts_with("LPT"))
-            && matches!(stem.as_bytes()[3], b'1'..=b'9'));
-    !device
+            && matches!(stem.as_bytes()[3], b'1'..=b'9'))
+}
+
+/// `appDataId` đi vào đường dẫn: chỉ nhận `[A-Za-z0-9._-]`, không bắt đầu/kết thúc bằng `.`, không `..`.
+fn safe_dir_name(name: &str) -> bool {
+    !is_device_name(name)
         && !name.is_empty()
         && name.len() <= 128
         && name

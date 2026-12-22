@@ -88,6 +88,8 @@ pub enum PortalError {
     SignedOut,
     #[error("Cài đặt không hoàn tất.")]
     InstallFailed,
+    #[error("Không dùng được thư mục Ứng dụng để cài.")]
+    AppsDirUnusable,
     #[error("Gỡ cài đặt không hoàn tất.")]
     UninstallFailed,
     #[error("Key kích hoạt không đúng, đã dùng hoặc đã hết hạn.")]
@@ -110,6 +112,7 @@ impl PortalError {
             Self::DocumentInvalid(_) => "PORTAL_DOCUMENT_INVALID",
             Self::SignedOut => "PORTAL_SIGNED_OUT",
             Self::InstallFailed => "PORTAL_INSTALL_FAILED",
+            Self::AppsDirUnusable => "PORTAL_APPS_DIR_UNUSABLE",
             Self::UninstallFailed => "PORTAL_UNINSTALL_FAILED",
             Self::ActivationFailed => "PORTAL_ACTIVATION_FAILED",
             Self::BadRequest => "PORTAL_BAD_REQUEST",

@@ -193,7 +193,7 @@ pub async fn portal_install(
     let root = portal::root_key()?;
     let http = ReqwestPortalHttp::new(portal::INSTALL_DOWNLOAD_TIMEOUT).map_err(AppError::from)?;
     let host = portal_host(state).await;
-    let downloads = std::path::PathBuf::from(&state.config.read().await.storage.downloads);
+    let storage = state.config.read().await.storage.clone();
     let now = chrono::Utc::now();
     portal::install(
         &state.pool,
@@ -201,7 +201,8 @@ pub async fn portal_install(
         &host,
         &root,
         &product_id,
-        &downloads.join("staging"),
+        &storage.apps,
+        &storage.downloads.join("staging"),
         &state.portal_appdata()?,
         now,
     )

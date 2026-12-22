@@ -1,7 +1,7 @@
 use crate::error::{AppError, AppResult};
 use serde::{Deserialize, Serialize};
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
@@ -30,6 +30,9 @@ pub struct ProcessRequest {
     pub timeout_ms: u64,
     #[serde(default)]
     pub requires_elevation: bool,
+    /// Thư mục cài cho bộ cài NSIS, truyền thành `/D=<đường dẫn>` ở cuối dòng lệnh. Không nhận từ JSON.
+    #[serde(skip)]
+    pub nsis_install_dir: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -87,6 +90,13 @@ pub fn validate(
             return Err(AppError::ProcessPolicy("arg không hợp lệ".into()));
         }
     }
+    // Đi vào dòng lệnh không qua trích dẫn: dấu nháy làm lệch cách bộ cài đọc các đối số.
+    if let Some(dir) = &request.nsis_install_dir {
+        let text = dir.to_string_lossy();
+        if !dir.is_absolute() || text.contains(|c: char| c == '"' || c.is_control()) {
+            return Err(AppError::ProcessPolicy("thư mục cài không hợp lệ".into()));
+        }
+    }
     if !(MIN_TIMEOUT_MS..=MAX_TIMEOUT_MS).contains(&request.timeout_ms) {
         return Err(AppError::ProcessPolicy(
             "timeoutMs nằm ngoài 1s–600s".into(),
@@ -127,6 +137,12 @@ pub async fn execute(
     {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         command.creation_flags(CREATE_NO_WINDOW);
+        // NSIS đòi `/D=` đứng cuối và không có dấu nháy, kể cả khi đường dẫn có dấu cách.
+        if let Some(dir) = &request.nsis_install_dir {
+            let mut tail = std::ffi::OsString::from("/D=");
+            tail.push(dir);
+            command.raw_arg(tail);
+        }
     }
 
     let mut child = command.spawn()?;
@@ -206,6 +222,7 @@ mod tests {
             working_directory: None,
             timeout_ms: 10_000,
             requires_elevation: false,
+            nsis_install_dir: None,
         }
     }
 
@@ -254,5 +271,44 @@ mod tests {
             validate(&req, &allowlist, false),
             Err(AppError::ProcessPolicy(_))
         ));
+
+        for dir in ["relative", r#"D:\Apps" /X"#, "D:\\Apps\n"] {
+            let mut req = request();
+            req.nsis_install_dir = Some(dir.into());
+            assert!(matches!(
+                validate(&req, &allowlist, false),
+                Err(AppError::ProcessPolicy(_))
+            ));
+        }
+    }
+
+    #[tokio::test]
+    async fn nsis_install_dir_reaches_the_child_last_and_unquoted() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("show command line.ps1");
+        std::fs::write(
+            &script,
+            "[Console]::OutputEncoding = [Text.Encoding]::UTF8\n[Environment]::CommandLine",
+        )
+        .unwrap();
+        let mut req = request();
+        req.executable = "powershell.exe".into();
+        req.args = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]
+            .map(String::from)
+            .to_vec();
+        req.args.push(script.to_string_lossy().into_owned());
+        req.args.push("/S".into());
+        req.timeout_ms = 60_000;
+        req.nsis_install_dir = Some(r"D:\Thư mục Hub\Sổ Cái".into());
+
+        let allowlist = vec!["powershell.exe".into()];
+        let out = execute(&req, &allowlist, false, &Arc::default())
+            .await
+            .unwrap();
+        let line = out.stdout.trim();
+        assert!(
+            line.ends_with(r#"\show command line.ps1" /S /D=D:\Thư mục Hub\Sổ Cái"#),
+            "{line}"
+        );
     }
 }
