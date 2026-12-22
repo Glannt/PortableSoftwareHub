@@ -4,6 +4,7 @@ import { GlassPanel } from "../components/glass-panel.slint";
 import { PillButton } from "../components/button.slint";
 import { TextField } from "../components/text-field.slint";
 import { Section } from "../components/section.slint";
+import { Choice } from "../components/choice.slint";
 import { Toggle } from "../components/toggle.slint";
 
 // Một capability của một provider. `capability == ""`: provider không khai báo capability có side-effect.
@@ -67,6 +68,9 @@ export global SettingsData {
     callback validate-manifest(string);
     // 0 theo hệ thống, 1 Ice-cream, 2 Charcoal (cùng giá trị với Theme.mode).
     callback set-theme(int);
+    // Khi đóng cửa sổ: 0 hỏi, 1 thu xuống khay, 2 thoát. Luôn là giá trị đã lưu.
+    in property <int> close-action;
+    callback save-close-action(int);
 }
 
 component Hint inherits Text {
@@ -220,6 +224,34 @@ export component SettingsPage inherits VerticalLayout {
                                 apply.running = true;
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    Section {
+        title: "Khi đóng cửa sổ";
+
+        Card {
+            Rectangle {
+                accessible-role: radio-group;
+                accessible-label: "Khi đóng cửa sổ";
+
+                VerticalLayout {
+                    spacing: 12px;
+
+                    for choice[i] in [
+                        { text: "Hỏi mỗi lần", hint: "" },
+                        { text: "Thu xuống khay hệ thống", hint: "Hub vẫn chạy. Bấm icon Hub cạnh đồng hồ để mở lại." },
+                        { text: "Thoát Hub", hint: "" },
+                    ]: Choice {
+                        radio: true;
+                        accessible-role: radio-button;
+                        text: choice.text;
+                        hint: choice.hint;
+                        checked: SettingsData.close-action == i;
+                        clicked => { SettingsData.save-close-action(i); }
                     }
                 }
             }

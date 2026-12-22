@@ -18,6 +18,7 @@ use std::{
     path::Path,
     pin::Pin,
     sync::{Arc, Mutex},
+    time::{Duration, Instant},
 };
 use tokio::runtime::Handle;
 
@@ -86,71 +87,114 @@ impl PortalOps for Services {
 /// Gắn trang Ứng dụng với backend thật và tải trạng thái phiên lúc khởi động.
 pub fn wire(window: &AppWindow, rt: &Handle, state: &AppState) {
     let ops: Arc<dyn PortalOps> = Arc::new(Services(state.clone()));
-    let products = wire_with(window, rt, ops.clone());
+    let refresher = wire_with(window, rt, ops.clone());
     // Trang Sync tới khi biết phiên (và đồng bộ xong nếu đã đăng nhập): không lóe form đăng nhập.
     window.global::<Portal>().set_loading(true);
     if begin(window) {
         // Hiện ngay bản đã lưu (không mạng), rồi làm mới vé + manifest để có nút Cài / Cập nhật.
-        let (weak, rt2, ops2, products2) =
-            (window.as_weak(), rt.clone(), ops.clone(), products.clone());
         run_async(rt, window.as_weak(), ops.status(), move |w, r| {
-            apply_view(w, &products, r);
+            apply_view(w, &refresher.products, r);
             if !w.global::<Portal>().get_signed_in() {
                 w.global::<Portal>().set_loading(false);
             }
-            quiet_refresh(w, &rt2, ops2.clone(), products2.clone());
-            schedule_refresh(weak, rt2, ops2, products2);
+            refresher.run(w);
+            refresher.schedule(w.as_weak());
         });
     }
 }
 
-/// Làm mới nền mỗi `REFRESH_INTERVAL` trong lúc app mở.
-fn schedule_refresh(
-    weak: slint::Weak<AppWindow>,
+/// Làm mới không báo lỗi lên UI: lúc khởi động, theo lịch, và khi hiện lại từ khay.
+#[derive(Clone)]
+pub struct Refresher {
     rt: Handle,
     ops: Arc<dyn PortalOps>,
     products: Products,
-) {
-    let handle = rt.clone();
-    handle.spawn(async move {
-        loop {
-            tokio::time::sleep(portal::REFRESH_INTERVAL).await;
-            let (rt, ops, products) = (rt.clone(), ops.clone(), products.clone());
-            if weak
-                .upgrade_in_event_loop(move |w| quiet_refresh(&w, &rt, ops, products))
-                .is_err()
-            {
-                return;
-            }
-        }
-    });
+    /// Lần làm mới gần nhất thành công.
+    last: Arc<Mutex<Option<Instant>>>,
 }
 
-/// Làm mới không báo lỗi lên UI (lúc khởi động, theo lịch); đang có thao tác khác thì bỏ lượt này.
-fn quiet_refresh(w: &AppWindow, rt: &Handle, ops: Arc<dyn PortalOps>, products: Products) {
-    if !begin(w) {
-        return;
-    }
-    run_async(rt, w.as_weak(), ops.refresh(), move |w, r| {
-        match r {
-            Ok(view) => apply_view(w, &products, Ok(view)),
-            Err(e) => {
-                tracing::info!(code = %e.code, "portal refresh skipped");
-                w.global::<Portal>().set_busy(false);
+impl Refresher {
+    /// Mỗi `REFRESH_INTERVAL` trong lúc cửa sổ không ẩn.
+    fn schedule(&self, weak: slint::Weak<AppWindow>) {
+        let this = self.clone();
+        self.rt.spawn(async move {
+            loop {
+                tokio::time::sleep(portal::REFRESH_INTERVAL).await;
+                let this = this.clone();
+                let tick = move |w: AppWindow| {
+                    if !w.get_hidden() {
+                        this.run(&w);
+                    }
+                };
+                if weak.upgrade_in_event_loop(tick).is_err() {
+                    return;
+                }
             }
+        });
+    }
+
+    /// Bù cho các lượt đã bỏ lúc ẩn.
+    fn catch_up(&self, w: &AppWindow) {
+        let last = *self.last.lock().unwrap_or_else(|e| e.into_inner());
+        if refresh_is_stale(last.map(|at| at.elapsed())) {
+            self.run(w);
         }
-        // Lần đồng bộ đầu (thành công hay lỗi mạng) xong thì rời trang Sync.
-        w.global::<Portal>().set_loading(false);
-    });
+    }
+
+    /// Đang có thao tác khác thì bỏ lượt này.
+    fn run(&self, w: &AppWindow) {
+        if !begin(w) {
+            return;
+        }
+        let this = self.clone();
+        run_async(&self.rt, w.as_weak(), self.ops.refresh(), move |w, r| {
+            match r {
+                Ok(view) => {
+                    this.mark();
+                    apply_view(w, &this.products, Ok(view));
+                }
+                Err(e) => {
+                    tracing::info!(code = %e.code, "portal refresh skipped");
+                    w.global::<Portal>().set_busy(false);
+                }
+            }
+            // Lần đồng bộ đầu (thành công hay lỗi mạng) xong thì rời trang Sync.
+            w.global::<Portal>().set_loading(false);
+        });
+    }
+
+    fn mark(&self) {
+        *self.last.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+    }
+}
+
+/// `None`: chưa lần nào thành công.
+fn refresh_is_stale(age: Option<Duration>) -> bool {
+    age.is_none_or(|age| age >= portal::REFRESH_INTERVAL)
 }
 
 /// Danh sách đầy đủ (chưa lọc) theo phiên hiện tại; `Portal.products` là bản đã lọc.
 type Products = Arc<Mutex<Vec<ProductView>>>;
 
 /// Gắn các callback của `Portal` với `ops`. Không gọi gì lúc gắn.
-pub fn wire_with(window: &AppWindow, rt: &Handle, ops: Arc<dyn PortalOps>) -> Products {
+pub fn wire_with(window: &AppWindow, rt: &Handle, ops: Arc<dyn PortalOps>) -> Refresher {
     let portal = window.global::<Portal>();
     let products: Products = Arc::default();
+    let refresher = Refresher {
+        rt: rt.clone(),
+        ops: ops.clone(),
+        products: products.clone(),
+        last: Arc::default(),
+    };
+
+    window.on_shown({
+        let (weak, refresher) = (window.as_weak(), refresher.clone());
+        move || {
+            if let Some(w) = weak.upgrade() {
+                refresher.catch_up(&w);
+            }
+        }
+    });
 
     portal.on_login({
         let (weak, rt, ops, products) =
@@ -245,20 +289,25 @@ pub fn wire_with(window: &AppWindow, rt: &Handle, ops: Arc<dyn PortalOps>) -> Pr
     });
 
     portal.on_refresh({
-        let (weak, rt, ops, products) =
-            (window.as_weak(), rt.clone(), ops.clone(), products.clone());
+        let (weak, rt, ops, refresher) =
+            (window.as_weak(), rt.clone(), ops.clone(), refresher.clone());
         move || {
             let Some(w) = weak.upgrade() else { return };
             if !begin(&w) {
                 return;
             }
-            let products = products.clone();
+            let refresher = refresher.clone();
             run_async(&rt, weak.clone(), ops.refresh(), move |w, r| match r {
                 // Mất mạng khi làm mới không phải lỗi: giữ danh sách và phiên đang hiện.
                 Err(e) if e.code == "PORTAL_NETWORK_UNAVAILABLE" => {
                     w.global::<Portal>().set_busy(false)
                 }
-                r => apply_view(w, &products, r),
+                r => {
+                    if r.is_ok() {
+                        refresher.mark();
+                    }
+                    apply_view(w, &refresher.products, r)
+                }
             });
         }
     });
@@ -333,7 +382,7 @@ pub fn wire_with(window: &AppWindow, rt: &Handle, ops: Arc<dyn PortalOps>) -> Pr
         }
     });
 
-    products
+    refresher
 }
 
 /// Khóa trang cho một thao tác. `false` nếu đang có thao tác khác: bỏ qua lần bấm này.
@@ -605,6 +654,14 @@ mod tests {
         assert_eq!(portal.get_unread_count(), 0);
         assert_eq!(app.get_page(), 0);
         assert!(!portal.get_hub_portable());
+    }
+
+    #[test]
+    fn refresh_on_show_only_when_the_last_one_is_old() {
+        let interval = portal::REFRESH_INTERVAL;
+        assert!(refresh_is_stale(None));
+        assert!(!refresh_is_stale(Some(interval - Duration::from_secs(1))));
+        assert!(refresh_is_stale(Some(interval)));
     }
 
     #[test]

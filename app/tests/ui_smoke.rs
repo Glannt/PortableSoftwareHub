@@ -3,11 +3,11 @@ use i_slint_backend_testing::{
 };
 use portable_software_hub_lib::{
     application::portal::PortalView,
-    config::ThemeMode,
-    error::AppErrorDto,
+    config::{CloseAction, ThemeMode},
+    error::{AppError, AppErrorDto},
     ui_bridge::{
         apps::{finish_hub_update, wire_with, OpFuture, PortalOps},
-        settings::{apply_saved_roots, wire_manifest},
+        settings::{apply_saved_roots, wire_close_action, wire_manifest},
         shell::wire as wire_shell,
     },
     Admin, AppWindow, NotificationItem, Portal, ProductItem, SettingsData, Theme,
@@ -269,9 +269,10 @@ fn close_is_blocked_while_portal_busy() {
     let app = app();
     let path = std::env::temp_dir().join(format!("psh-close-{}.toml", std::process::id()));
     let _ = std::fs::remove_file(&path);
-    wire_shell(&app, ThemeMode::System, path.clone());
+    wire_shell(&app, ThemeMode::System, path.clone(), || true);
     let portal = app.global::<Portal>();
     portal.set_busy(true);
+    app.global::<SettingsData>().set_close_action(2);
 
     app.invoke_close_window();
 
@@ -975,7 +976,7 @@ fn hub_quits_only_after_the_setup_has_started() {
     let app = app();
     let path = std::env::temp_dir().join(format!("psh-hub-update-{}.toml", std::process::id()));
     let _ = std::fs::remove_file(&path);
-    wire_shell(&app, ThemeMode::System, path.clone());
+    wire_shell(&app, ThemeMode::System, path.clone(), || true);
     let (portal, admin) = (app.global::<Portal>(), app.global::<Admin>());
     let lock = || {
         portal.set_busy(true);
@@ -1042,4 +1043,276 @@ fn activation_form_stays_reachable_in_the_smallest_window() {
         (top - 48.0 - (900.0 - bottom)).abs() < 1.0,
         "{top} {bottom}"
     );
+}
+
+/// Khung cửa sổ thật với icon khay giả; giữ các lựa chọn đã lưu.
+struct CloseRig {
+    app: AppWindow,
+    tray: Arc<AtomicBool>,
+    saved: Arc<Mutex<Vec<CloseAction>>>,
+    window_file: std::path::PathBuf,
+    _dir: tempfile::TempDir,
+}
+
+fn close_rig(stored: CloseAction) -> CloseRig {
+    let app = app();
+    app.window().set_size(slint::LogicalSize::new(900.0, 600.0));
+    let dir = tempfile::tempdir().unwrap();
+    let window_file = dir.path().join("window.toml");
+    let tray = Arc::new(AtomicBool::new(true));
+    let present = tray.clone();
+    wire_shell(&app, ThemeMode::System, window_file.clone(), move || {
+        present.load(Ordering::SeqCst)
+    });
+    let saved = Arc::new(Mutex::new(Vec::new()));
+    let log = saved.clone();
+    wire_close_action(&app, stored, move |action| {
+        log.lock().unwrap().push(action);
+        Ok(())
+    });
+    CloseRig {
+        app,
+        tray,
+        saved,
+        window_file,
+        _dir: dir,
+    }
+}
+
+fn press(app: &AppWindow, key: impl Into<SharedString>) {
+    let text = key.into();
+    let window = app.window();
+    window.dispatch_event(slint::platform::WindowEvent::KeyPressed { text: text.clone() });
+    window.dispatch_event(slint::platform::WindowEvent::KeyReleased { text });
+}
+
+const REMEMBER: &str = "Ghi nhớ lựa chọn, không hỏi lại";
+
+fn toggle_remember(app: &AppWindow) {
+    ElementHandle::find_by_accessible_label(app, REMEMBER)
+        .next()
+        .expect("ô ghi nhớ")
+        .invoke_accessible_default_action();
+}
+
+#[test]
+fn closing_asks_and_cancel_changes_nothing() {
+    let rig = close_rig(CloseAction::Ask);
+    let app = &rig.app;
+    assert!(!has_label(app, "Đóng Hub?"));
+    app.invoke_close_window();
+    assert!(has_label(app, "Đóng Hub?"));
+    for label in ["Thu xuống khay", "Thoát Hub", "Hủy"] {
+        let button = ElementHandle::find_by_accessible_label(app, label)
+            .find(|e| e.accessible_role() == Some(AccessibleRole::Button))
+            .unwrap_or_else(|| panic!("no button {label}"));
+        let (pos, size) = (button.absolute_position(), button.size());
+        assert!(
+            pos.x >= 0.0 && pos.x + size.width <= 900.0,
+            "{label} {pos:?}"
+        );
+        assert!(
+            pos.y >= 0.0 && pos.y + size.height <= 600.0,
+            "{label} {pos:?}"
+        );
+    }
+    toggle_remember(app);
+    click(app, "Hủy");
+    assert!(!has_label(app, "Đóng Hub?"));
+    assert!(!app.get_hidden() && !rig.window_file.exists());
+
+    app.invoke_close_window();
+    press(app, slint::platform::Key::Escape);
+    assert!(!has_label(app, "Đóng Hub?"));
+    assert!(rig.saved.lock().unwrap().is_empty());
+}
+
+#[test]
+fn hiding_without_remember_asks_again_and_with_remember_does_not() {
+    let rig = close_rig(CloseAction::Ask);
+    let app = &rig.app;
+    app.invoke_close_window();
+    click(app, "Thu xuống khay");
+    assert!(app.get_hidden() && !app.get_closing());
+    assert!(rig.window_file.exists(), "lưu vị trí lúc ẩn");
+    assert!(rig.saved.lock().unwrap().is_empty());
+
+    app.invoke_bring_to_front();
+    assert!(!app.get_hidden());
+    app.invoke_close_window();
+    assert!(app.get_closing(), "không ghi nhớ thì hỏi lại");
+    toggle_remember(app);
+    click(app, "Thu xuống khay");
+    assert_eq!(*rig.saved.lock().unwrap(), [CloseAction::Tray]);
+
+    app.invoke_bring_to_front();
+    app.invoke_close_window();
+    assert!(app.get_hidden() && !app.get_closing(), "đã nhớ thì ẩn luôn");
+}
+
+#[test]
+fn busy_portal_can_hide_but_not_quit() {
+    let rig = close_rig(CloseAction::Ask);
+    let app = &rig.app;
+    let portal = app.global::<Portal>();
+    portal.set_busy(true);
+    app.invoke_close_window();
+    click(app, "Thoát Hub");
+    assert_eq!(portal.get_error(), "Đang xử lý, hãy chờ xong rồi đóng.");
+    assert!(!app.get_closing() && !rig.window_file.exists());
+
+    app.invoke_close_window();
+    click(app, "Thu xuống khay");
+    assert!(app.get_hidden());
+
+    // "Thoát" ở khay lúc đang bận: hiện cửa sổ kèm lời báo.
+    portal.set_error("".into());
+    app.invoke_quit_from_tray();
+    assert!(!app.get_hidden());
+    assert_eq!(portal.get_error(), "Đang xử lý, hãy chờ xong rồi đóng.");
+}
+
+#[test]
+fn quitting_from_the_dialog_saves_the_window() {
+    let rig = close_rig(CloseAction::Ask);
+    rig.app.invoke_close_window();
+    toggle_remember(&rig.app);
+    click(&rig.app, "Thoát Hub");
+    assert_eq!(*rig.saved.lock().unwrap(), [CloseAction::Quit]);
+    assert!(rig.window_file.exists());
+    assert!(!rig.app.get_hidden());
+}
+
+#[test]
+fn without_a_tray_icon_the_window_is_never_hidden() {
+    // Kể cả khi đã nhớ "thu xuống khay".
+    let rig = close_rig(CloseAction::Tray);
+    rig.tray.store(false, Ordering::SeqCst);
+    let app = &rig.app;
+    app.invoke_close_window();
+    assert!(!app.get_hidden() && app.get_closing());
+    assert!(!has_label(app, "Thu xuống khay"));
+    assert!(has_label(app, "Thoát Hub") && has_label(app, "Hủy"));
+    press(app, slint::platform::Key::Escape);
+
+    // Icon mất đúng lúc hộp thoại đang mở.
+    rig.tray.store(true, Ordering::SeqCst);
+    app.global::<SettingsData>().set_close_action(0);
+    app.invoke_close_window();
+    rig.tray.store(false, Ordering::SeqCst);
+    click(app, "Thu xuống khay");
+    assert!(!app.get_hidden() && app.get_closing());
+    assert!(!has_label(app, "Thu xuống khay"));
+}
+
+#[test]
+fn close_dialog_keeps_the_keyboard_and_mouse_inside() {
+    use slint::platform::{Key, PointerEventButton, WindowEvent};
+    let rig = close_rig(CloseAction::Ask);
+    let app = &rig.app;
+    app.invoke_close_window();
+
+    // Mục "Ứng dụng" ở thanh trái nằm dưới lớp phủ.
+    let nav = ElementHandle::find_by_accessible_label(app, "Ứng dụng")
+        .find(|e| e.accessible_role() == Some(AccessibleRole::Tab))
+        .unwrap();
+    let position = slint::LogicalPosition::new(
+        nav.absolute_position().x + 20.0,
+        nav.absolute_position().y + 20.0,
+    );
+    let button = PointerEventButton::Left;
+    app.window()
+        .dispatch_event(WindowEvent::PointerPressed { position, button });
+    app.window()
+        .dispatch_event(WindowEvent::PointerReleased { position, button });
+    assert_eq!(app.get_page(), 0);
+    press(app, "a");
+    assert_eq!(app.get_query(), "");
+
+    // Khay, thoát, hủy, ghi nhớ rồi quay lại khay.
+    let remembered = || {
+        ElementHandle::find_by_accessible_label(app, REMEMBER)
+            .next()
+            .unwrap()
+            .accessible_checked()
+    };
+    for _ in 0..3 {
+        press(app, Key::Tab);
+    }
+    press(app, Key::Space);
+    assert_eq!(remembered(), Some(true));
+    press(app, Key::Space);
+    assert_eq!(remembered(), Some(false));
+    press(app, Key::Backtab);
+    press(app, Key::Return);
+    assert!(!app.get_closing(), "Shift+Tab từ ô ghi nhớ về Hủy");
+
+    app.invoke_close_window();
+    for _ in 0..4 {
+        press(app, Key::Tab);
+    }
+    press(app, Key::Return);
+    assert!(app.get_hidden(), "hết vòng thì về nút Thu xuống khay");
+}
+
+#[test]
+fn close_setting_shows_the_stored_value_and_can_go_back_to_asking() {
+    let rig = close_rig(CloseAction::Tray);
+    let app = &rig.app;
+    app.set_page(2);
+    let choices = ["Hỏi mỗi lần", "Thu xuống khay hệ thống", "Thoát Hub"];
+    let picked = || {
+        choices.map(|label| {
+            ElementHandle::find_by_accessible_label(app, label)
+                .find(|e| e.accessible_role() == Some(AccessibleRole::RadioButton))
+                .unwrap_or_else(|| panic!("no choice {label}"))
+                .accessible_checked()
+                .unwrap()
+        })
+    };
+    assert_eq!(picked(), [false, true, false]);
+    ElementHandle::find_by_accessible_label(app, "Hỏi mỗi lần")
+        .next()
+        .unwrap()
+        .invoke_accessible_default_action();
+    assert_eq!(picked(), [true, false, false]);
+    assert_eq!(*rig.saved.lock().unwrap(), [CloseAction::Ask]);
+
+    // Không lưu được: vẫn hiện giá trị trong tệp, kèm lời báo.
+    wire_close_action(app, CloseAction::Ask, |_| {
+        Err(AppError::Config("đĩa đầy".into()))
+    });
+    app.global::<SettingsData>().invoke_save_close_action(2);
+    assert_eq!(picked(), [true, false, false]);
+    assert!(has_label(app, "Không lưu được lựa chọn khi đóng cửa sổ."));
+}
+
+#[test]
+fn showing_from_the_tray_catches_up_on_the_missed_refresh() {
+    let rig = close_rig(CloseAction::Tray);
+    let app = &rig.app;
+    let (_rt, mock) = wired(app);
+    let refreshes = || mock.refreshes.load(Ordering::SeqCst);
+    app.invoke_bring_to_front();
+    assert_eq!(refreshes(), 0, "cửa sổ đang hiện thì chỉ đưa lên trước");
+    app.invoke_close_window();
+    assert_eq!(refreshes(), 0);
+    app.invoke_bring_to_front();
+    assert_eq!(refreshes(), 1);
+}
+
+#[test]
+fn an_error_while_hidden_is_still_there_when_shown() {
+    let rig = close_rig(CloseAction::Tray);
+    let app = &rig.app;
+    app.invoke_close_window();
+    let portal = app.global::<Portal>();
+    portal.set_error("Cài không thành công.".into());
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_secs(60));
+    assert_eq!(portal.get_error(), "Cài không thành công.");
+    app.invoke_bring_to_front();
+    // Bước đầu để Slint thấy `paused` đổi và chạy lại đồng hồ.
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(16));
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_secs(6));
+    assert_eq!(portal.get_error(), "");
 }

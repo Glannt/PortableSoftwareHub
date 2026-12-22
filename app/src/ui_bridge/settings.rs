@@ -2,9 +2,9 @@
 
 use super::{run_async, shell};
 use crate::{
-    config::{self, StorageRoots, ThemeMode},
+    config::{self, CloseAction, StorageRoots, ThemeMode},
     domain::provider::{ProviderCapability, ProviderDescriptor, ProviderGrantRequest},
-    error::{AppErrorDto, CommandResult},
+    error::{AppErrorDto, AppResult, CommandResult},
     services,
     state::AppState,
     view_model, AppWindow, GrantRow, SettingsData, Theme,
@@ -185,6 +185,37 @@ pub fn wire_manifest(window: &AppWindow, validate: impl Fn(serde_json::Value) + 
                 }
             }
         });
+}
+
+/// Gắn mục "Khi đóng cửa sổ". `save` chạy ngay trên luồng giao diện: hộp thoại đóng lưu xong là thoát,
+/// lưu ở nền thì có thể bị cắt ngang. `close-action` chỉ đổi khi lưu được nên luôn là giá trị trong tệp.
+pub fn wire_close_action(
+    window: &AppWindow,
+    stored: CloseAction,
+    save: impl Fn(CloseAction) -> AppResult<()> + 'static,
+) {
+    let data = window.global::<SettingsData>();
+    data.set_close_action(stored as i32);
+    let weak = window.as_weak();
+    data.on_save_close_action(move |action| {
+        let Some(w) = weak.upgrade() else { return };
+        match save(close_action(action)) {
+            Ok(()) => w.global::<SettingsData>().set_close_action(action),
+            Err(e) => {
+                tracing::warn!(%e, "saving close action failed");
+                set_message(&w, "Không lưu được lựa chọn khi đóng cửa sổ.");
+            }
+        }
+    });
+}
+
+/// Số trong giao diện là thứ tự của `CloseAction`.
+pub(super) fn close_action(value: i32) -> CloseAction {
+    match value {
+        1 => CloseAction::Tray,
+        2 => CloseAction::Quit,
+        _ => CloseAction::Ask,
+    }
 }
 
 fn load(window: &AppWindow, rt: &Handle, state: &AppState) {

@@ -11,11 +11,18 @@ pub mod window_layout;
 pub mod window_state;
 
 use application::{portal, provider, storage};
+use infrastructure::single_instance::{self, Launch};
 use state::AppState;
 
 slint::include_modules!();
 
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
+    // Trước mọi thứ khác: Hub thứ hai không được đụng tới config hay database.
+    let launch = single_instance::claim(single_instance::HUB);
+    if matches!(launch, Launch::AlreadyRunning) {
+        return Ok(());
+    }
+
     // Runtime sống suốt vòng đời app; ui_bridge chạy việc nặng trên nó.
     let rt = tokio::runtime::Runtime::new()?;
 
@@ -36,8 +43,14 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let state = AppState::new(pool, config, config_path, db_path);
     let window = AppWindow::new()?;
     ui_bridge::wire(&window, rt.handle(), &state);
+    let tray = ui_bridge::shell::tray(&window);
+    if let Launch::First(signal) = launch {
+        ui_bridge::shell::show_on_next_launch(&window, signal)?;
+    }
     // Cửa sổ tự hiện sau khi shell đặt xong vị trí; thoát khi shell gọi quit_event_loop.
     slint::run_event_loop_until_quit()?;
+    // Gỡ icon ngay, không chờ runtime dừng.
+    drop(tray);
     drop(state);
     drop(rt);
     Ok(())

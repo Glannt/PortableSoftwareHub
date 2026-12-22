@@ -159,10 +159,22 @@ pub enum ThemeMode {
     Dark,
 }
 
+/// Việc làm khi đóng cửa sổ chính.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CloseAction {
+    #[default]
+    Ask,
+    Tray,
+    Quit,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UiConfig {
     #[serde(default)]
     pub theme: ThemeMode,
+    #[serde(default)]
+    pub close_action: CloseAction,
 }
 
 pub fn config_dir() -> AppResult<PathBuf> {
@@ -221,6 +233,20 @@ pub fn save_theme(path: &Path, config: &mut AppConfig, mode: ThemeMode) -> AppRe
     save(path, config)
 }
 
+/// Như `save_theme`. Ghi lỗi thì `config` giữ giá trị cũ, khớp với tệp.
+pub fn save_close_action(
+    path: &Path,
+    config: &mut AppConfig,
+    action: CloseAction,
+) -> AppResult<()> {
+    let old = std::mem::replace(&mut config.ui.close_action, action);
+    let saved = save(path, config);
+    if saved.is_err() {
+        config.ui.close_action = old;
+    }
+    saved
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -267,6 +293,29 @@ mod tests {
         save_theme(&path, &mut config, ThemeMode::Dark).unwrap();
         assert_eq!(config.ui.theme, ThemeMode::Dark);
         assert_eq!(load_or_init(&path).unwrap().ui.theme, ThemeMode::Dark);
+    }
+
+    #[test]
+    fn close_action_defaults_to_ask_and_round_trips() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        // Tệp của bản trước: có [ui] nhưng chưa có close_action.
+        let legacy = toml::to_string_pretty(&AppConfig::default())
+            .unwrap()
+            .replace("close_action = \"ask\"", "");
+        assert!(!legacy.contains("close_action"));
+        fs::write(&path, legacy).unwrap();
+        let mut config = load_or_init(&path).unwrap();
+        assert_eq!(config.ui.close_action, CloseAction::Ask);
+
+        for action in [CloseAction::Tray, CloseAction::Quit, CloseAction::Ask] {
+            save_close_action(&path, &mut config, action).unwrap();
+            assert_eq!(load_or_init(&path).unwrap().ui.close_action, action);
+        }
+
+        let missing = dir.path().join("không có/config.toml");
+        assert!(save_close_action(&missing, &mut config, CloseAction::Quit).is_err());
+        assert_eq!(config.ui.close_action, CloseAction::Ask);
     }
 
     #[test]

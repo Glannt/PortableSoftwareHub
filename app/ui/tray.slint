@@ -1,0 +1,23 @@
+// Icon ở khay hệ thống; ui_bridge/shell.rs tạo và nối. Slint tự gỡ icon khi hủy và đặt lại khi
+// Explorer khởi động lại.
+export component HubTray inherits SystemTrayIcon {
+    in property <image> picture;
+    callback open();
+    callback quit();
+
+    icon: root.picture;
+    tooltip: "Portable Software Hub";
+    clicked => { root.open(); }
+
+    Menu {
+        MenuItem {
+            title: "Mở Hub";
+            activated => { root.open(); }
+        }
+
+        MenuItem {
+            title: "Thoát";
+            activated => { root.quit(); }
+        }
+    }
+}

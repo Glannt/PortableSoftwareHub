@@ -74,7 +74,7 @@ Var Relaunch
       FileClose $0
       ${ExitDo}
     ${EndIf}
-    ${If} ${Cmd} `MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "${APP} đang chạy. Hãy đóng ứng dụng rồi bấm Thử lại (Retry). Nếu Hub đang cài phần mềm, hãy chờ cài xong rồi mới đóng. Bấm Hủy (Cancel) để dừng, máy của bạn sẽ không bị thay đổi." /SD IDCANCEL IDCANCEL`
+    ${If} ${Cmd} `MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "${APP} đang chạy. Hãy thoát ứng dụng rồi bấm Thử lại (Retry). Không thấy cửa sổ thì Hub đang ẩn ở khay hệ thống cạnh đồng hồ: bấm chuột phải vào icon Hub rồi chọn Thoát. Nếu Hub đang cài phần mềm, hãy chờ cài xong rồi mới thoát. Bấm Hủy (Cancel) để dừng, máy của bạn sẽ không bị thay đổi." /SD IDCANCEL IDCANCEL`
       SetErrorLevel 2
       Quit
     ${EndIf}
