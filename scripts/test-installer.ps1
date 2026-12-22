@@ -49,6 +49,28 @@ function Invoke-WhileFilesAreScanned($file, $arguments, $links = @()) {
     $process.ExitCode
 }
 
+# Not Start-Process -Wait: that also waits for the Hub which the setup starts.
+function Start-RelaunchSetup {
+    $process = Start-Process $setup -ArgumentList "/S /RELAUNCH /D=$dir" -PassThru
+    $null = $process.Handle # Windows PowerShell loses ExitCode without this.
+    $process
+}
+
+# Compares by path, so a Hub installed or running elsewhere is never touched.
+function Get-InstalledHub { Get-Process -Name portable-software-hub -ErrorAction SilentlyContinue | Where-Object Path -eq $installed }
+
+function Wait-RelaunchedHub {
+    $deadline = (Get-Date).AddSeconds(15)
+    do {
+        $hub = @(Get-InstalledHub)
+        if ($hub) { return $hub.Count }
+        Start-Sleep -Milliseconds 50
+    } while ((Get-Date) -lt $deadline)
+    0
+}
+
+function Stop-InstalledHub { Get-InstalledHub | ForEach-Object { $_.Kill(); $_.WaitForExit() } }
+
 function Get-LinkTarget($path) { (New-Object -ComObject WScript.Shell).CreateShortcut($path).TargetPath }
 
 function Get-InstallState {
@@ -79,7 +101,7 @@ function Assert-Installed($step, $desktop) {
     Assert ((Get-LinkTarget $startLink) -eq $installed) "$step`: Start Menu shortcut"
     Assert ((Test-Path -LiteralPath $desktopLink) -eq $desktop) "$step`: Desktop shortcut present = $desktop"
     if ($desktop) { Assert ((Get-LinkTarget $desktopLink) -eq $installed) "$step`: Desktop shortcut target" }
-    Assert (-not (Get-Process -Name portable-software-hub -ErrorAction SilentlyContinue | Where-Object Path -eq $installed)) "$step`: Hub not launched"
+    Assert (-not (Get-InstalledHub)) "$step`: Hub not launched"
 }
 
 foreach ($path in $key, $startLink, $desktopLink, $realDir) {
@@ -176,15 +198,57 @@ try {
     foreach ($file in $setup, $zip) {
         Assert ((Get-Content "$file.sha256") -eq "$((Get-Sha $file).ToLowerInvariant())  $(Split-Path $file -Leaf)") "sha256 file of $(Split-Path $file -Leaf)"
     }
+    # /RELAUNCH starts the real Hub, which writes to the data folders: only where both are ours (CI).
+    if ($seededDirs.Count -ne $dataDirs.Count) {
+        Write-Host 'skip /RELAUNCH: this account has real Hub data.'
+    } else {
+        Assert ((Invoke-Setup) -eq 0) 'relaunch: base install exits 0'
+
+        Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\ping.exe') $installed -Force
+        $running = Start-Process $installed -ArgumentList '-t 127.0.0.1' -WindowStyle Hidden -PassThru
+        $before = Get-InstallState
+        $watch = [Diagnostics.Stopwatch]::StartNew()
+        $process = Start-RelaunchSetup
+        $process.WaitForExit()
+        Assert ($process.ExitCode -eq 2) 'relaunch, Hub stays open: setup exits 2'
+        Assert ($watch.Elapsed.TotalSeconds -ge 55) "relaunch, Hub stays open: waited $([int]$watch.Elapsed.TotalSeconds) s"
+        Assert ((Get-InstallState) -eq $before) 'relaunch, Hub stays open: nothing changed'
+        Assert (@(Get-InstalledHub).Count -eq 1) 'relaunch, Hub stays open: no second Hub'
+
+        $process = Start-RelaunchSetup
+        Start-Sleep -Seconds 8
+        Assert (-not $process.HasExited) 'relaunch: setup still waits after 8 s'
+        $running.Kill()
+        $running.WaitForExit()
+        $running = $null
+        $process.WaitForExit()
+        Assert ($process.ExitCode -eq 0) 'relaunch: exit code 0 once the Hub is closed'
+        Assert ((Get-Sha $installed) -eq (Get-Sha $builtExe)) 'relaunch: new exe installed'
+        Assert ((Wait-RelaunchedHub) -eq 1) 'relaunch: Hub started again'
+        Stop-InstalledHub
+
+        # A locked DLL makes the setup fail after the exe is written.
+        $lock = [IO.File]::Open((Join-Path $dir 'msvcp140.dll'), 'Open', 'Read', 'Read')
+        try {
+            $process = Start-RelaunchSetup
+            $process.WaitForExit()
+            Assert ($process.ExitCode -eq 2) 'relaunch, install fails: exit code 2'
+            Assert ((Wait-RelaunchedHub) -eq 1) 'relaunch, install fails: Hub started again'
+        } finally {
+            Stop-InstalledHub
+            $lock.Dispose()
+        }
+    }
     Write-Host 'Installer smoke test passed.'
 } finally {
     if ($running -and -not $running.HasExited) { $running.Kill(); $running.WaitForExit() }
+    Stop-InstalledHub
     # Everything below was absent when the test started, so it belongs to the test.
     foreach ($path in $key, $startLink, $desktopLink, $realDir, $dir) {
         if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
     }
     foreach ($data in $seededDirs) {
-        Remove-Item -LiteralPath (Join-Path $data 'installer-test.txt') -ErrorAction SilentlyContinue
-        if (-not (Get-ChildItem -LiteralPath $data -Force)) { Remove-Item -LiteralPath $data }
+        # The test created this folder, so all of it is test data (dummy file, files of the relaunched Hub).
+        if (Test-Path -LiteralPath $data) { Remove-Item -LiteralPath $data -Recurse -Force }
     }
 }
