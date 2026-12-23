@@ -43,8 +43,8 @@ Implementation dùng **snake_case** cho Tauri command name. Tên dotted trong de
 | `catalog_storage_profile` | `name: string` | `StorageProfileDto \| null` | Discovery |
 | `catalog_repositories` | — | `RepositoryDto[]` | Discovery |
 | `update_history` | — | `UpdateJobDto[]` | Lifecycle |
-| `storage_get_roots` | — | `StorageRoots` | Lifecycle |
-| `storage_set_roots` | `roots: StorageRoots` | `void` | Lifecycle |
+| `storage_get_roots` | — | `StorageRoots` | Nay là `storage_roots`: đường dẫn và ổ đĩa có vắng mặt không |
+| `storage_set_roots` | `roots: StorageRoots` | `void` | Gỡ bỏ 2026-12-23: thay bằng `storage_preview` và `storage_move` (ADR-0014) |
 | `analytics_usage_stats` | — | `UsageStatsDto` | Intelligence |
 | `analytics_set_tracking` | `enabled: boolean` | `void` | Intelligence |
 | `provider_list` | — | `ProviderDescriptor[]` | Discovery |

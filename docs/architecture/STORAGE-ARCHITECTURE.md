@@ -34,7 +34,7 @@ Root được cấu hình qua `config.toml` / `storage_locations`, không hardco
 | Trường hợp | Hành vi |
 |---|---|
 | App do Hub cài (managed) | Dùng cấu trúc `Apps\<App>\versions\<v>` + `current`; Hub toàn quyền theo capability |
-| App first-party cài từ portal (ADR-0010) | Cài mới: bộ cài NSIS ghi thẳng vào `Apps\<tên app>`, không có `versions`/`current`. Cập nhật: giữ thư mục đang cài. Đổi root không di chuyển app đã cài |
+| App first-party cài từ portal (ADR-0010) | Cài mới: bộ cài NSIS ghi thẳng vào `Apps\<tên app>`, không có `versions`/`current`. Cập nhật: giữ thư mục đang cài. Đổi root thì Hub chuyển cả app và để junction ở chỗ cũ (ADR-0014) |
 | App được Adopt từ bên ngoài | **Giữ nguyên đường dẫn gốc**; không move; backup theo adapter; update chỉ khi có strategy an toàn |
 | App external/unmanaged | Chỉ inventory; không ghi vào thư mục cài |
 
@@ -62,14 +62,16 @@ Ví dụ (tham khảo, phải cấu hình được):
 - **Không** copy nguyên application directory và gọi đó là backup đầy đủ: AppData, Registry, services, database riêng cần adapter xác định phạm vi (INV-09).
 - Nếu không xác định được user data location → `BackupMode.config_only` hoặc `none`, hiển thị rõ cho user.
 
-## 5. Storage migration (P1, EP22)
+## 5. Storage migration (EP22, ADR-0014)
 
 ```
-1. preview: old root, new root, danh sách app/backup sẽ di chuyển
-2. validate: đủ dung lượng, path hợp lệ, không trùng thư mục đang dùng
-3. copy (giữ nguồn) → verify checksum/count → update storage_locations
-4. switch config → dọn nguồn sau khi user xác nhận
+1. validate: đủ dung lượng, path hợp lệ, không trùng, đích trống, không app nào đang chạy
+2. preview: thư mục cũ, thư mục mới, số tệp, dung lượng → user xác nhận
+3. ghi move-journal.json → đổi tên (cùng ổ) hoặc copy + SHA-256 (khác ổ), giữ nguồn
+4. lưu config.toml (điểm chốt) → cập nhật storage_locations → dọn nguồn
 ```
+
+Lỗi hoặc mất điện trước bước 4 thì trả lại như cũ; sau bước 4 thì làm nốt.
 
 Không xóa nguồn trước khi verify; không di chuyển app adopted bên ngoài root.
 

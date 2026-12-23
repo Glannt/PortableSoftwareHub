@@ -110,6 +110,13 @@ Events đã emit: `scan://progress`, `scan://completed`, `scan://cancelled`, `sc
 - Code: `ui/tray.slint`, `ui/components/close-dialog.slint`, `ui_bridge/shell.rs` (`close_step`), `infrastructure/tray.rs`, `infrastructure/single_instance.rs`, mục "Khi đóng cửa sổ" ở trang Cài đặt.
 - Icon khay thật, đưa cửa sổ lên trước, Explorer khởi động lại và RAM lúc ẩn chưa có test tự động: phải thử tay trên Windows.
 
+## 6a-3. Chuyển thư mục lưu trữ (ADR-0014) — `IN_REVIEW`
+
+- Code: `application/storage/{plan,moving,old_logs}.rs`, `infrastructure/{disk,folder_dialog}.rs`, `ui_bridge/storage.rs`, `ui/components/{dialog,move-dialog}.slint`, mục "Thư mục lưu trữ" ở trang Cài đặt.
+- Test dùng thư mục tạm: lỗi và mất điện ở từng bước rồi khởi động lại, cả cùng ổ lẫn khác ổ (khác ổ được giả lập, tệp vẫn được chép thật). Thêm một lần chuyển giữa thư mục tạm và thư mục build, là hai ổ thật nếu chúng nằm ở hai ổ.
+- Chưa có test tự động, phải thử tay: hộp thoại chọn thư mục của Windows, rút ổ đĩa giữa chừng, ổ gần đầy, app thật cập nhật và gỡ qua junction.
+- Bước sau (v0.1.4): [`PLAN-0.1.4-MOVED-APPS.md`](PLAN-0.1.4-MOVED-APPS.md).
+
 ## 6b. Portal first-party (CR-020: PSH-100, PSH-101) — `IN_REVIEW`
 
 > Cập nhật 2026-12-15, nhánh `feature/portal-first-party` (PR #1). ADR-0010 Accepted.
