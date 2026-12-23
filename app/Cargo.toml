@@ -35,8 +35,10 @@ license-format = { git = "https://github.com/Glannt/portal-kit.git", tag = "lice
 ed25519-dalek = "3"
 base64 = "0.22"
 getrandom = "0.4"
-# Đọc icon của tệp chạy (Shell + GDI) để làm ảnh thẻ app; kiểm icon khay, một Hub mỗi phiên. Crate đã có sẵn trong cây phụ thuộc.
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+# Đọc icon của tệp chạy (Shell + GDI) để làm ảnh thẻ app; kiểm icon khay, một Hub mỗi phiên, ổ đĩa và junction. Crate đã có sẵn trong cây phụ thuộc.
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+# Hộp thoại chọn thư mục (COM). Slint đã kéo đúng bản này vào cây phụ thuộc.
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell"] }
 
 [dev-dependencies]
 tempfile = "3"

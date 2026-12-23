@@ -1,0 +1,54 @@
+import { Theme } from "../theme.slint";
+import { PillButton } from "button.slint";
+
+// Phần chung của các hộp thoại vẽ trong cửa sổ chính.
+
+export component DialogButton inherits PillButton {
+    out property <bool> focused: fs.has-focus;
+    forward-focus: fs;
+    border-width: fs.has-focus ? 2px : root.primary ? 0px : 1px;
+    border-color: fs.has-focus ? Theme.text : Theme.glass-border;
+
+    // Phím khác (Tab, Esc) để FocusScope của hộp thoại xử lý.
+    fs := FocusScope {
+        width: 0;
+        height: 0;
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == Key.Space) {
+                if (root.enabled) {
+                    root.clicked();
+                }
+                return accept;
+            }
+            return reject;
+        }
+    }
+}
+
+export component DialogPanel inherits Rectangle {
+    in property <string> title;
+
+    height: self.preferred-height;
+    border-radius: 16px;
+    border-width: 1px;
+    border-color: Theme.glass-border;
+    background: Theme.glass-fill-opaque;
+    drop-shadow-blur: 24px;
+    drop-shadow-color: #00000040;
+    accessible-role: groupbox;
+    accessible-label: root.title;
+
+    VerticalLayout {
+        padding: 24px;
+        spacing: 16px;
+
+        Text {
+            text: root.title;
+            color: Theme.text;
+            font-size: 18px;
+            font-weight: 600;
+        }
+
+        @children
+    }
+}

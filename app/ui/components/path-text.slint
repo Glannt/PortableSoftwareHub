@@ -1,0 +1,31 @@
+// Đường dẫn tách sẵn: `tail` là phần cuối, luôn hiện đủ.
+export struct PathParts {
+    head: string,
+    tail: string,
+}
+
+// Một đường dẫn trên một dòng. Hết chỗ thì rút gọn ở giữa: phần cuối mới cho biết đó là thư mục nào.
+export component PathText inherits HorizontalLayout {
+    in property <string> prefix;
+    in property <PathParts> path;
+    in property <brush> color;
+    in property <length> font-size;
+    alignment: start;
+    accessible-role: AccessibleRole.text;
+    accessible-label: "\{root.prefix}\{root.path.head}\{root.path.tail}";
+
+    Text {
+        text: "\{root.prefix}\{root.path.head}";
+        color: root.color;
+        font-size: root.font-size;
+        overflow: elide;
+        accessible-role: none;
+    }
+
+    Text {
+        text: root.path.tail;
+        color: root.color;
+        font-size: root.font-size;
+        accessible-role: none;
+    }
+}

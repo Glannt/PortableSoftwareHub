@@ -16,6 +16,32 @@ pub struct StorageRoots {
     pub logs: PathBuf,
 }
 
+impl StorageRoots {
+    /// Theo thứ tự khai báo, cũng là thứ tự các dòng ở trang Cài đặt.
+    pub fn paths(&self) -> [&PathBuf; 6] {
+        [
+            &self.apps,
+            &self.downloads,
+            &self.cache,
+            &self.backups,
+            &self.repository,
+            &self.logs,
+        ]
+    }
+
+    pub fn from_paths(paths: [PathBuf; 6]) -> Self {
+        let [apps, downloads, cache, backups, repository, logs] = paths;
+        Self {
+            apps,
+            downloads,
+            cache,
+            backups,
+            repository,
+            logs,
+        }
+    }
+}
+
 impl Default for StorageRoots {
     fn default() -> Self {
         let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("C:\\"));
@@ -148,6 +174,24 @@ pub struct AppConfig {
     pub provider: ProviderConfig,
     #[serde(default)]
     pub ui: UiConfig,
+    #[serde(default)]
+    pub moved: MovedConfig,
+}
+
+/// Dấu vết của các lần chuyển thư mục lưu trữ. Nằm trong config để ghi cùng một lần với `storage`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MovedConfig {
+    /// Junction do Hub tạo ở các chỗ cũ của thư mục Ứng dụng (ADR-0014).
+    pub apps_links: Vec<AppsLink>,
+    /// Thư mục nhật ký cũ, chuyển nốt ở lần mở Hub sau.
+    pub old_logs: Vec<PathBuf>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppsLink {
+    pub path: PathBuf,
+    pub target: PathBuf,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -226,24 +270,30 @@ pub fn save(path: &Path, config: &AppConfig) -> AppResult<()> {
     Ok(crate::window_state::write_whole(path, &content)?)
 }
 
-/// Đổi theme trong `config` (bản đang dùng trong bộ nhớ) rồi ghi cả config xuống `path`.
-pub fn save_theme(path: &Path, config: &mut AppConfig, mode: ThemeMode) -> AppResult<()> {
-    config.ui.theme = mode;
-    save(path, config)
+/// Sửa `config` (bản đang dùng trong bộ nhớ) và ghi xuống `path`. Ghi lỗi thì `config` giữ giá trị
+/// cũ, khớp với tệp.
+pub fn update(
+    path: &Path,
+    config: &mut AppConfig,
+    change: impl FnOnce(&mut AppConfig),
+) -> AppResult<()> {
+    let mut changed = config.clone();
+    change(&mut changed);
+    save(path, &changed)?;
+    *config = changed;
+    Ok(())
 }
 
-/// Như `save_theme`. Ghi lỗi thì `config` giữ giá trị cũ, khớp với tệp.
+pub fn save_theme(path: &Path, config: &mut AppConfig, mode: ThemeMode) -> AppResult<()> {
+    update(path, config, |c| c.ui.theme = mode)
+}
+
 pub fn save_close_action(
     path: &Path,
     config: &mut AppConfig,
     action: CloseAction,
 ) -> AppResult<()> {
-    let old = std::mem::replace(&mut config.ui.close_action, action);
-    let saved = save(path, config);
-    if saved.is_err() {
-        config.ui.close_action = old;
-    }
-    saved
+    update(path, config, |c| c.ui.close_action = action)
 }
 
 #[cfg(test)]
@@ -315,6 +365,24 @@ mod tests {
         let missing = dir.path().join("không có/config.toml");
         assert!(save_close_action(&missing, &mut config, CloseAction::Quit).is_err());
         assert_eq!(config.ui.close_action, CloseAction::Ask);
+    }
+
+    #[test]
+    fn moved_folders_round_trip_and_old_files_have_none() {
+        let mut config = AppConfig::default();
+        config.moved.apps_links.push(AppsLink {
+            path: r"C:\PortableHub\Apps".into(),
+            target: r"D:\Kho dữ liệu\Apps".into(),
+        });
+        config.moved.old_logs.push(r"C:\PortableHub\Logs".into());
+        let text = toml::to_string_pretty(&config).unwrap();
+        assert_eq!(toml::from_str::<AppConfig>(&text).unwrap(), config);
+
+        let old = text.split("[moved]").next().unwrap();
+        assert!(!old.contains("old_logs") && !old.contains("oldLogs"));
+        let loaded: AppConfig = toml::from_str(old).unwrap();
+        assert_eq!(loaded.moved, MovedConfig::default());
+        assert_eq!(loaded.storage, config.storage);
     }
 
     #[test]

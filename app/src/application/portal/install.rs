@@ -460,12 +460,17 @@ fn app_folder_name(display_name: &str) -> AppResult<String> {
     Ok(name.into())
 }
 
+/// Bộ cài NSIS nhận được đường dẫn này qua `/D=`.
+pub fn nsis_can_use(dir: &Path) -> bool {
+    // `?` chặn dạng `\\?\`: NSIS không hiểu.
+    let bad = |c: char| c.is_control() || matches!(c, '"' | '?');
+    dir.is_absolute() && !dir.to_string_lossy().contains(bad)
+}
+
 /// `<apps_root>\<tên app>` cho bản cài mới; thư mục gốc không dùng được thì báo lỗi, không đổi sang ổ C.
 async fn new_install_dir(apps_root: &Path, display_name: &str) -> AppResult<PathBuf> {
     let name = app_folder_name(display_name)?;
-    // `?` chặn dạng `\\?\`: NSIS không hiểu.
-    let bad = |c: char| c.is_control() || matches!(c, '"' | '?');
-    if !apps_root.is_absolute() || apps_root.to_string_lossy().contains(bad) {
+    if !nsis_can_use(apps_root) {
         return Err(PortalError::AppsDirUnusable.into());
     }
     // Thử bằng một thư mục con vì bộ cài cũng tạo thư mục con (gốc ổ C cho tạo thư mục, cấm tạo tệp).

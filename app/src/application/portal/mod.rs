@@ -621,9 +621,9 @@ mod notifications;
 use hub_update::is_hub;
 pub use hub_update::{clean_hub_staging, update_hub, HubUpdate};
 pub use install::{
-    exe_from_command, exe_from_display_icon, fetch_manifest, install, installed_app, open,
-    pick_asset, refresh_latest, uninstall, AppHost, InstalledApp, Latest, LatestCache, WindowsHost,
-    INSTALL_DOWNLOAD_TIMEOUT, UNINSTALL_KEY,
+    exe_from_command, exe_from_display_icon, fetch_manifest, install, installed_app, nsis_can_use,
+    open, pick_asset, refresh_latest, uninstall, AppHost, InstalledApp, Latest, LatestCache,
+    WindowsHost, INSTALL_DOWNLOAD_TIMEOUT, UNINSTALL_KEY,
 };
 pub use notifications::{
     mark_notifications_read, sync_notifications, Notification, NotificationStatus,

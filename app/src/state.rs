@@ -3,7 +3,10 @@ use crate::{
     error::{AppError, AppResult},
 };
 use sqlx::SqlitePool;
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
 use tokio::sync::RwLock;
 
 /// State dùng chung cho mọi hàm trong `services`. Config được bọc RwLock vì
@@ -14,6 +17,9 @@ pub struct AppState {
     pub config: Arc<RwLock<AppConfig>>,
     pub config_path: PathBuf,
     pub db_path: PathBuf,
+    /// Giữ trong lúc chuyển thư mục lưu trữ hoặc dọn lần chuyển dở: hai việc cùng lúc sẽ giẫm lên nhau.
+    /// Bên trong: thư mục cũ còn sót mà người dùng chưa được báo.
+    pub storage_job: Arc<Mutex<Vec<PathBuf>>>,
     /// Bản mới nhất theo manifest đã kiểm của từng sản phẩm portal (chỉ trong bộ nhớ).
     pub portal_latest: crate::application::portal::LatestCache,
 }
@@ -30,6 +36,7 @@ impl AppState {
             config: Arc::new(RwLock::new(config)),
             config_path,
             db_path,
+            storage_job: Default::default(),
             portal_latest: Default::default(),
         }
     }

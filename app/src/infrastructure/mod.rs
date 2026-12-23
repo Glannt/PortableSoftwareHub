@@ -1,5 +1,7 @@
 pub mod database;
+pub mod disk;
 pub mod exe_icon;
+pub mod folder_dialog;
 pub mod logging;
 pub mod portal_http;
 pub mod provider;
