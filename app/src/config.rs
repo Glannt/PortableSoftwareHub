@@ -223,8 +223,7 @@ pub fn load_or_init(path: &Path) -> AppResult<AppConfig> {
 pub fn save(path: &Path, config: &AppConfig) -> AppResult<()> {
     let content = toml::to_string_pretty(config)
         .map_err(|e| AppError::Config(format!("serialize config failed: {e}")))?;
-    fs::write(path, content)?;
-    Ok(())
+    Ok(crate::window_state::write_whole(path, &content)?)
 }
 
 /// Đổi theme trong `config` (bản đang dùng trong bộ nhớ) rồi ghi cả config xuống `path`.

@@ -8,9 +8,9 @@ use portable_software_hub_lib::{
     ui_bridge::{
         apps::{finish_hub_update, wire_with, OpFuture, PortalOps},
         settings::{apply_saved_roots, wire_close_action, wire_manifest},
-        shell::wire as wire_shell,
+        shell::{wire as wire_shell, wire_tray},
     },
-    Admin, AppWindow, NotificationItem, Portal, ProductItem, SettingsData, Theme,
+    Admin, AppWindow, HubTray, NotificationItem, Portal, ProductItem, SettingsData, Theme,
 };
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::sync::{
@@ -1305,14 +1305,135 @@ fn showing_from_the_tray_catches_up_on_the_missed_refresh() {
 fn an_error_while_hidden_is_still_there_when_shown() {
     let rig = close_rig(CloseAction::Tray);
     let app = &rig.app;
+    let (_rt, mock) = wired(app);
     app.invoke_close_window();
     let portal = app.global::<Portal>();
     portal.set_error("Cài không thành công.".into());
     i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_secs(60));
     assert_eq!(portal.get_error(), "Cài không thành công.");
     app.invoke_bring_to_front();
+    assert_eq!(mock.refreshes.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        portal.get_error(),
+        "Cài không thành công.",
+        "làm mới ngầm không được xóa lỗi"
+    );
     // Bước đầu để Slint thấy `paused` đổi và chạy lại đồng hồ.
     i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(16));
     i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_secs(6));
     assert_eq!(portal.get_error(), "");
+}
+
+#[test]
+fn periodic_refresh_is_skipped_while_hidden() {
+    let rig = close_rig(CloseAction::Tray);
+    let app = &rig.app;
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let mock = Arc::new(MockPortal::default());
+    let refresher = wire_with(app, rt.handle(), mock.clone());
+    let refreshes = || mock.refreshes.load(Ordering::SeqCst);
+    app.invoke_close_window();
+    refresher.tick(app);
+    assert_eq!(refreshes(), 0);
+    app.set_hidden(false);
+    refresher.tick(app);
+    assert_eq!(refreshes(), 1);
+}
+
+#[test]
+fn quitting_while_hidden_keeps_the_saved_window() {
+    let rig = close_rig(CloseAction::Tray);
+    rig.app.invoke_close_window();
+    std::fs::write(&rig.window_file, "lưu lúc ẩn").unwrap();
+    rig.app.invoke_quit_from_tray();
+    assert_eq!(
+        std::fs::read_to_string(&rig.window_file).unwrap(),
+        "lưu lúc ẩn"
+    );
+}
+
+#[test]
+fn tray_icon_opens_the_window_and_quits() {
+    let rig = close_rig(CloseAction::Tray);
+    let app = &rig.app;
+    // Không đặt hình và không gọi `show`: không có icon thật nào được tạo.
+    let tray = HubTray::new().unwrap();
+    wire_tray(&tray, app);
+    app.invoke_close_window();
+    assert!(app.get_hidden());
+    tray.invoke_open();
+    assert!(!app.get_hidden());
+
+    std::fs::remove_file(&rig.window_file).unwrap();
+    tray.invoke_quit();
+    assert!(rig.window_file.exists(), "thoát thì lưu cửa sổ");
+}
+
+#[test]
+fn native_close_request_follows_the_same_choice() {
+    use slint::platform::WindowEvent::CloseRequested;
+    let rig = close_rig(CloseAction::Ask);
+    let app = &rig.app;
+    app.window().dispatch_event(CloseRequested);
+    assert!(app.get_closing() && !app.get_hidden());
+    press(app, slint::platform::Key::Escape);
+
+    app.global::<SettingsData>().set_close_action(1);
+    app.window().dispatch_event(CloseRequested);
+    assert!(app.get_hidden() && !app.get_closing());
+}
+
+#[test]
+fn close_dialog_replaces_an_open_popup() {
+    use slint::platform::Key;
+    let rig = close_rig(CloseAction::Ask);
+    let app = &rig.app;
+    app.global::<Portal>().set_account("An".into());
+    show_notices(app, vec![hub_notice()]);
+    let in_popup = || has_label(app, "Portable Software Hub 9.9.9") || has_label(app, "Đăng xuất");
+    for button in ["Thông báo, 1 chưa đọc", "Tài khoản An"] {
+        click(app, button);
+        assert!(in_popup(), "{button}");
+
+        app.invoke_close_window();
+        assert!(!in_popup() && app.get_closing(), "{button}");
+        // Bàn phím ở trong hộp thoại: vòng Tab về đúng nút đầu.
+        for _ in 0..4 {
+            press(app, Key::Tab);
+        }
+        press(app, Key::Return);
+        assert!(app.get_hidden(), "{button}");
+        app.invoke_bring_to_front();
+    }
+}
+
+#[test]
+fn a_choice_that_cannot_be_remembered_is_reported() {
+    const FAILED: &str = "Không lưu được lựa chọn khi đóng cửa sổ.";
+    let rig = close_rig(CloseAction::Ask);
+    let app = &rig.app;
+    let (_rt, _mock) = wired(app);
+    let portal = app.global::<Portal>();
+    wire_close_action(app, CloseAction::Ask, |_| {
+        Err(AppError::Config("đĩa đầy".into()))
+    });
+
+    // Thoát: ở lại để người dùng thấy.
+    app.invoke_close_window();
+    toggle_remember(app);
+    click(app, "Thoát Hub");
+    assert_eq!(portal.get_error(), FAILED);
+    assert!(!has_label(app, "Đóng Hub?") && !rig.window_file.exists());
+
+    // Thu xuống khay: vẫn ẩn, lời báo chờ tới lúc hiện lại.
+    portal.set_error("".into());
+    app.invoke_close_window();
+    toggle_remember(app);
+    click(app, "Thu xuống khay");
+    assert!(app.get_hidden());
+    // Bước đầu để Slint thấy `paused` đổi và dừng đồng hồ.
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(16));
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_secs(60));
+    app.invoke_bring_to_front();
+    assert_eq!(portal.get_error(), FAILED);
 }

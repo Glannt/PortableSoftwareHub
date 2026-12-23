@@ -121,16 +121,18 @@ impl Refresher {
             loop {
                 tokio::time::sleep(portal::REFRESH_INTERVAL).await;
                 let this = this.clone();
-                let tick = move |w: AppWindow| {
-                    if !w.get_hidden() {
-                        this.run(&w);
-                    }
-                };
-                if weak.upgrade_in_event_loop(tick).is_err() {
+                if weak.upgrade_in_event_loop(move |w| this.tick(&w)).is_err() {
                     return;
                 }
             }
         });
+    }
+
+    /// Một lượt theo lịch.
+    pub fn tick(&self, w: &AppWindow) {
+        if !w.get_hidden() {
+            self.run(w);
+        }
     }
 
     /// Bù cho các lượt đã bỏ lúc ẩn.
@@ -141,9 +143,9 @@ impl Refresher {
         }
     }
 
-    /// Đang có thao tác khác thì bỏ lượt này.
+    /// Đang có thao tác khác thì bỏ lượt này. Không xóa lỗi đang hiện: có thể người dùng chưa thấy.
     fn run(&self, w: &AppWindow) {
-        if !begin(w) {
+        if !lock(w) {
             return;
         }
         let this = self.clone();
@@ -386,14 +388,22 @@ pub fn wire_with(window: &AppWindow, rt: &Handle, ops: Arc<dyn PortalOps>) -> Re
 }
 
 /// Khóa trang cho một thao tác. `false` nếu đang có thao tác khác: bỏ qua lần bấm này.
-fn begin(w: &AppWindow) -> bool {
+fn lock(w: &AppWindow) -> bool {
     let portal = w.global::<Portal>();
     if portal.get_busy() {
         return false;
     }
     portal.set_busy(true);
-    portal.set_error("".into());
     true
+}
+
+/// `lock` cho thao tác người dùng bấm: lỗi của lần trước không còn đúng nữa.
+fn begin(w: &AppWindow) -> bool {
+    let locked = lock(w);
+    if locked {
+        w.global::<Portal>().set_error("".into());
+    }
+    locked
 }
 
 /// Bộ cài đang chờ thì thoát ngay, không qua `try_quit` (nó chặn khi `Portal.busy`); lỗi thì mở khóa.

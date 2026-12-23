@@ -70,7 +70,8 @@ export global SettingsData {
     callback set-theme(int);
     // Khi đóng cửa sổ: 0 hỏi, 1 thu xuống khay, 2 thoát. Luôn là giá trị đã lưu.
     in property <int> close-action;
-    callback save-close-action(int);
+    // false: không ghi được.
+    callback save-close-action(int) -> bool;
 }
 
 component Hint inherits Text {

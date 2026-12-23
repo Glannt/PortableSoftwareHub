@@ -173,8 +173,13 @@ export component AppWindow inherits Window {
         can-hide: root.can-hide;
         cancelled => { root.closing = false; }
         chosen(action, remember) => {
-            if (remember) {
-                SettingsData.save-close-action(action);
+            if (remember && !SettingsData.save-close-action(action)) {
+                Portal.error = "Không lưu được lựa chọn khi đóng cửa sổ.";
+                // Thoát luôn thì không ai thấy lỗi; còn ẩn thì lỗi chờ tới lúc hiện lại.
+                if (action == 2) {
+                    root.closing = false;
+                    return;
+                }
             }
             root.close-chosen(action);
         }

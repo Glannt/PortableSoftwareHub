@@ -198,14 +198,18 @@ pub fn wire_close_action(
     data.set_close_action(stored as i32);
     let weak = window.as_weak();
     data.on_save_close_action(move |action| {
-        let Some(w) = weak.upgrade() else { return };
-        match save(close_action(action)) {
+        let Some(w) = weak.upgrade() else {
+            return false;
+        };
+        let saved = save(close_action(action));
+        match &saved {
             Ok(()) => w.global::<SettingsData>().set_close_action(action),
             Err(e) => {
                 tracing::warn!(%e, "saving close action failed");
                 set_message(&w, "Không lưu được lựa chọn khi đóng cửa sổ.");
             }
         }
+        saved.is_ok()
     });
 }
 

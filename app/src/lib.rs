@@ -11,18 +11,40 @@ pub mod window_layout;
 pub mod window_state;
 
 use application::{portal, provider, storage};
-use infrastructure::single_instance::{self, Launch};
+use infrastructure::single_instance::{self, Launch, ShowSignal};
 use state::AppState;
+use std::time::Duration;
 
 slint::include_modules!();
 
-pub fn run() -> Result<(), Box<dyn std::error::Error>> {
-    // Trước mọi thứ khác: Hub thứ hai không được đụng tới config hay database.
-    let launch = single_instance::claim(single_instance::HUB);
-    if matches!(launch, Launch::AlreadyRunning) {
-        return Ok(());
-    }
+type RunResult = Result<(), Box<dyn std::error::Error>>;
 
+pub fn run() -> RunResult {
+    run_once(
+        single_instance::claim(single_instance::HUB),
+        single_instance::explain_out_of_reach,
+        run_hub,
+    )
+}
+
+/// Hub thứ hai không được đụng tới config hay database, nên `start` chỉ chạy khi được phép.
+fn run_once(
+    launch: Launch,
+    explain: impl FnOnce(),
+    start: impl FnOnce(Option<ShowSignal>) -> RunResult,
+) -> RunResult {
+    match launch {
+        Launch::First(signal) => start(Some(signal)),
+        Launch::Unguarded => start(None),
+        Launch::AlreadyRunning => Ok(()),
+        Launch::OutOfReach => {
+            explain();
+            Ok(())
+        }
+    }
+}
+
+fn run_hub(next_launch: Option<ShowSignal>) -> RunResult {
     // Runtime sống suốt vòng đời app; ui_bridge chạy việc nặng trên nó.
     let rt = tokio::runtime::Runtime::new()?;
 
@@ -44,7 +66,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let window = AppWindow::new()?;
     ui_bridge::wire(&window, rt.handle(), &state);
     let tray = ui_bridge::shell::tray(&window);
-    if let Launch::First(signal) = launch {
+    if let Some(signal) = next_launch {
         ui_bridge::shell::show_on_next_launch(&window, signal)?;
     }
     // Cửa sổ tự hiện sau khi shell đặt xong vị trí; thoát khi shell gọi quit_event_loop.
@@ -52,6 +74,42 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Gỡ icon ngay, không chờ runtime dừng.
     drop(tray);
     drop(state);
-    drop(rt);
+    // Có giới hạn: Hub đang thoát mà chờ lâu thì nuốt mất lần mở tiếp theo. Cắt ngang được vì SQLite ghi
+    // theo giao dịch, còn tệp thì ghi bản tạm rồi mới đổi tên.
+    rt.shutdown_timeout(Duration::from_secs(2));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_second_hub_never_starts_the_backend() {
+        for (launch, explained) in [(Launch::AlreadyRunning, 0), (Launch::OutOfReach, 1)] {
+            let mut explains = 0;
+            run_once(
+                launch,
+                || explains += 1,
+                |_| panic!("không được mở config hay database"),
+            )
+            .unwrap();
+            assert_eq!(explains, explained);
+        }
+    }
+
+    #[test]
+    fn an_unguarded_hub_still_starts() {
+        let mut started = false;
+        run_once(
+            Launch::Unguarded,
+            || panic!("không có gì để báo"),
+            |signal| {
+                started = signal.is_none();
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert!(started);
+    }
 }

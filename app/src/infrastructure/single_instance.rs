@@ -3,9 +3,12 @@
 
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use windows_sys::Win32::{
-    Foundation::{GetLastError, ERROR_ALREADY_EXISTS, WAIT_OBJECT_0},
+    Foundation::{GetLastError, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, WAIT_OBJECT_0},
     System::Threading::{CreateEventW, SetEvent, WaitForSingleObject, INFINITE},
-    UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY},
+    UI::WindowsAndMessaging::{
+        AllowSetForegroundWindow, MessageBoxW, ASFW_ANY, MB_ICONINFORMATION, MB_OK,
+        MB_SETFOREGROUND,
+    },
 };
 
 /// `Local\`: riêng từng phiên đăng nhập.
@@ -16,6 +19,8 @@ pub enum Launch {
     First(ShowSignal),
     /// Đã có Hub đang chạy và đã báo cho nó: thoát ngay.
     AlreadyRunning,
+    /// Đã có Hub chạy với quyền cao hơn nên không báo cho nó được: nói với người dùng rồi thoát.
+    OutOfReach,
     /// Không tạo được event: cứ chạy, thà có hai Hub còn hơn không mở được.
     Unguarded,
 }
@@ -30,17 +35,22 @@ impl ShowSignal {
     }
 }
 
-// shortcut: mở Hub đúng lúc Hub cũ đang thoát thì lần mở đó mất (vài chục mili giây);
+// shortcut: mở Hub đúng lúc Hub cũ đang thoát thì lần mở đó mất (tối đa vài giây);
 // thêm bước xác nhận từ Hub cũ nếu có người gặp.
 pub fn claim(name: &str) -> Launch {
-    let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
+    let name = wide(name);
     // SAFETY: `name` kết thúc bằng NUL và sống qua lời gọi. GetLastError đọc ngay sau đó.
     let (handle, error) = unsafe {
         let handle = CreateEventW(std::ptr::null(), 0, 0, name.as_ptr());
         (handle, GetLastError())
     };
     if handle.is_null() {
-        return Launch::Unguarded;
+        // Chỉ bị từ chối khi event đã có và thuộc về người khác.
+        return if error == ERROR_ACCESS_DENIED {
+            Launch::OutOfReach
+        } else {
+            Launch::Unguarded
+        };
     }
     // SAFETY: handle vừa tạo, chưa ai khác giữ.
     let event = unsafe { OwnedHandle::from_raw_handle(handle) };
@@ -54,6 +64,28 @@ pub fn claim(name: &str) -> Launch {
         SetEvent(event.as_raw_handle());
     }
     Launch::AlreadyRunning
+}
+
+/// Hộp thoại của Windows, vì lần mở này không có cửa sổ nào. Chờ tới khi người dùng đóng nó.
+pub fn explain_out_of_reach() {
+    let text = wide(
+        "Hub đang chạy với quyền quản trị viên nên không mở lại được từ đây.\n\n\
+         Hãy mở nó từ icon ở khay hệ thống, hoặc thoát nó rồi mở lại Hub.",
+    );
+    let title = wide("Portable Software Hub");
+    // SAFETY: hai chuỗi kết thúc bằng NUL và sống qua lời gọi; không có cửa sổ cha.
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            text.as_ptr(),
+            title.as_ptr(),
+            MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND,
+        );
+    }
+}
+
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain([0]).collect()
 }
 
 #[cfg(test)]
@@ -72,6 +104,37 @@ mod tests {
 
         drop(signal);
         assert!(matches!(claim(&name), Launch::First(_)));
+    }
+
+    /// Event không cho ai mở, giống event của Hub chạy bằng quyền quản trị viên.
+    #[test]
+    fn a_hub_with_higher_rights_counts_as_running() {
+        use windows_sys::Win32::Security::{
+            InitializeAcl, InitializeSecurityDescriptor, SetSecurityDescriptorDacl, ACL,
+            ACL_REVISION, SECURITY_ATTRIBUTES, SECURITY_DESCRIPTOR,
+        };
+        let name = format!(r"Local\psh-test-denied-{}", std::process::id());
+        // SAFETY: các cấu trúc nằm trên stack và sống qua lời gọi CreateEventW.
+        let _locked = unsafe {
+            let mut nobody: ACL = std::mem::zeroed();
+            assert_ne!(
+                InitializeAcl(&mut nobody, size_of::<ACL>() as u32, ACL_REVISION),
+                0
+            );
+            let mut descriptor: SECURITY_DESCRIPTOR = std::mem::zeroed();
+            let descriptor = std::ptr::from_mut(&mut descriptor).cast();
+            assert_ne!(InitializeSecurityDescriptor(descriptor, 1), 0);
+            assert_ne!(SetSecurityDescriptorDacl(descriptor, 1, &nobody, 0), 0);
+            let attributes = SECURITY_ATTRIBUTES {
+                nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+                lpSecurityDescriptor: descriptor,
+                bInheritHandle: 0,
+            };
+            let handle = CreateEventW(&attributes, 0, 0, wide(&name).as_ptr());
+            assert!(!handle.is_null());
+            OwnedHandle::from_raw_handle(handle)
+        };
+        assert!(matches!(claim(&name), Launch::OutOfReach));
     }
 
     #[test]

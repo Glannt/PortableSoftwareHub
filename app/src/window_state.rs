@@ -36,14 +36,17 @@ pub fn load(path: &Path) -> Option<WindowState> {
     toml::from_str(&fs::read_to_string(path).ok()?).ok()
 }
 
-/// Ghi tệp tạm rồi đổi tên để không để lại tệp ghi dở.
 pub fn save(path: &Path, s: &WindowState) -> AppResult<()> {
     let content = toml::to_string(s)
         .map_err(|e| AppError::Config(format!("serialize window state failed: {e}")))?;
+    Ok(write_whole(path, &content)?)
+}
+
+/// Ghi tệp tạm rồi đổi tên để không để lại tệp ghi dở.
+pub(crate) fn write_whole(path: &Path, content: &str) -> std::io::Result<()> {
     let tmp = path.with_extension("toml.tmp");
     fs::write(&tmp, content)?;
-    fs::rename(&tmp, path)?;
-    Ok(())
+    fs::rename(&tmp, path)
 }
 
 pub fn place(
@@ -65,6 +68,11 @@ pub fn place(
             centered(width, height, primary, s.maximized)
         }
     }
+}
+
+/// Còn nắm kéo được cửa sổ trên ít nhất một màn hình. Cửa sổ bị kẹt lúc thu nhỏ nằm ở -32000.
+pub fn is_reachable(s: &WindowState, monitors: &[MonitorRect]) -> bool {
+    monitors.iter().any(|m| is_visible_on(s, m))
 }
 
 fn is_visible_on(s: &WindowState, m: &MonitorRect) -> bool {
@@ -149,6 +157,20 @@ mod tests {
             (s.width, s.height, s.x, s.y),
             (1000, 700, (1920 - 1000) / 2, (1040 - 700) / 2)
         );
+    }
+
+    #[test]
+    fn a_window_stuck_where_windows_parks_minimized_ones_is_not_reachable() {
+        let left = MonitorRect { x: -1920, ..M };
+        for (x, y, reachable) in [
+            (100, 80, true),
+            (-1900, 80, true),
+            (-8, -8, true),
+            (-32000, -32000, false),
+        ] {
+            let window = saved(1000, 700, x, y, false).unwrap();
+            assert_eq!(is_reachable(&window, &[M, left]), reachable, "{x} {y}");
+        }
     }
 
     #[test]
