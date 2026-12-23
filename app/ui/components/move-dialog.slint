@@ -1,0 +1,202 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { DialogButton, DialogPanel } from "dialog.slint";
+
+// Bước của việc chuyển thư mục lưu trữ. `choosing`: hộp thoại Windows đang mở hoặc đang kiểm tra.
+export enum MoveStage { idle, choosing, confirm, moving, done }
+
+// Một thư mục trong hộp thoại xác nhận; `to` rỗng: không đổi.
+export struct MoveRow {
+    label: string,
+    from: string,
+    to: string,
+    note: string,
+}
+
+component Path inherits Text {
+    in property <string> name;
+    in property <string> path;
+    text: "\{root.name} \{root.path}";
+    color: Theme.text-muted;
+    font-size: 12px;
+    overflow: elide;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text;
+}
+
+// Xác nhận, tiến độ rồi kết quả của việc chuyển thư mục, trong cùng một hộp thoại.
+export component MoveDialog inherits Rectangle {
+    in property <MoveStage> stage;
+    in property <[MoveRow]> rows;
+    in property <string> summary;
+    in property <string> notes;
+    // 0..1
+    in property <float> progress;
+    in property <string> result;
+    in property <bool> failed;
+    // Đang cài app hay cập nhật Hub: chưa chuyển được.
+    in property <bool> busy;
+    callback confirmed();
+    callback closed();
+
+    property <bool> confirming: root.stage == MoveStage.confirm;
+    property <bool> moving: root.stage == MoveStage.moving;
+
+    function take-focus() {
+        if (root.confirming) {
+            go.focus();
+        } else if (root.moving) {
+            keys.focus();
+        } else {
+            close.focus();
+        }
+    }
+    init => { root.take-focus(); }
+    changed stage => { root.take-focus(); }
+
+    background: #00000066;
+    // Che cả cửa sổ: không bấm hay cuộn được trang phía sau.
+    TouchArea {
+        scroll-event => { return accept; }
+    }
+
+    keys := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (!root.moving) {
+                if (event.text == Key.Escape) {
+                    root.closed();
+                } else if (event.text == Key.Tab || event.text == Key.Backtab) {
+                    // Chỉ có hai nút nên đi tới hay đi lui đều là đổi nút.
+                    if (root.confirming && !go.focused) {
+                        go.focus();
+                    } else {
+                        close.focus();
+                    }
+                }
+            }
+            // Không phím nào lọt ra trang phía sau.
+            return accept;
+        }
+
+        DialogPanel {
+            width: 640px;
+            height: Math.min(self.preferred-height, root.height - 24px);
+            title: root.confirming ? "Chuyển thư mục lưu trữ?" : root.moving ? "Đang chuyển thư mục…" : root.failed ? "Chưa chuyển được" : "Đã chuyển xong";
+
+            if root.confirming: Text {
+                text: root.summary;
+                color: Theme.text;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+
+            if root.confirming: ScrollView {
+                preferred-height: list.preferred-height;
+                min-height: 60px;
+                vertical-stretch: 1;
+
+                list := VerticalLayout {
+                    padding-right: 14px;
+                    spacing: 8px;
+                    alignment: start;
+
+                    for row in root.rows: VerticalLayout {
+                        HorizontalLayout {
+                            spacing: 12px;
+
+                            Text {
+                                text: row.label;
+                                color: Theme.text;
+                                font-size: 13px;
+                                font-weight: 600;
+                            }
+
+                            Text {
+                                text: row.note;
+                                color: Theme.text;
+                                font-size: 12px;
+                                horizontal-stretch: 1;
+                                horizontal-alignment: right;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        Path {
+                            name: row.to == "" ? "Ở" : "Từ";
+                            path: row.from;
+                        }
+
+                        if row.to != "": Path {
+                            name: "Đến";
+                            path: row.to;
+                        }
+                    }
+                }
+            }
+
+            if root.confirming && root.notes != "": Text {
+                text: root.notes;
+                color: Theme.text;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+
+            if root.moving: Rectangle {
+                height: 8px;
+                border-radius: 4px;
+                background: Theme.glass-border;
+                clip: true;
+                accessible-role: progress-indicator;
+                accessible-label: "Tiến độ chuyển thư mục";
+                accessible-value: Math.round(root.progress * 100);
+                accessible-value-minimum: 0;
+                accessible-value-maximum: 100;
+
+                Rectangle {
+                    x: 0;
+                    width: parent.width * root.progress;
+                    background: Theme.accent;
+                }
+            }
+
+            if root.moving: Text {
+                text: "\{Math.round(root.progress * 100)}%. Đừng rút ổ đĩa. Bạn có thể thu Hub xuống khay, nhưng chưa thoát được cho tới khi xong.";
+                color: Theme.text-muted;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+
+            if root.stage == MoveStage.done && root.result != "": Text {
+                text: root.result;
+                color: Theme.text;
+                font-size: 13px;
+                // Đường dẫn dài không có dấu cách vẫn phải xuống dòng.
+                wrap: char-wrap;
+                accessible-role: AccessibleRole.text;
+                accessible-label: self.text;
+                accessible-live-region: assertive;
+            }
+
+            HorizontalLayout {
+                height: root.moving ? 0px : 34px;
+                spacing: 8px;
+                alignment: end;
+
+                go := DialogButton {
+                    visible: root.confirming;
+                    enabled: !root.busy;
+                    text: "Chuyển";
+                    clicked => { root.confirmed(); }
+                }
+
+                close := DialogButton {
+                    visible: !root.moving;
+                    text: root.confirming ? "Hủy" : "Xong";
+                    primary: false;
+                    clicked => { root.closed(); }
+                }
+            }
+        }
+    }
+}

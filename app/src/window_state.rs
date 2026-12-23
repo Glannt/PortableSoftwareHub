@@ -6,7 +6,7 @@ use crate::{
     window_layout::compute_window_size,
 };
 use serde::{Deserialize, Serialize};
-use std::{fs, path::Path};
+use std::{fs, io::Write, path::Path};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WindowState {
@@ -42,10 +42,14 @@ pub fn save(path: &Path, s: &WindowState) -> AppResult<()> {
     Ok(write_whole(path, &content)?)
 }
 
-/// Ghi tệp tạm rồi đổi tên để không để lại tệp ghi dở.
+/// Ghi tệp tạm, đẩy xuống đĩa rồi đổi tên: mất điện lúc nào cũng còn nguyên bản cũ hoặc bản mới.
 pub(crate) fn write_whole(path: &Path, content: &str) -> std::io::Result<()> {
-    let tmp = path.with_extension("toml.tmp");
-    fs::write(&tmp, content)?;
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let mut file = fs::File::create(&tmp)?;
+    file.write_all(content.as_bytes())?;
+    file.sync_all()?;
+    drop(file);
     fs::rename(&tmp, path)
 }
 

@@ -49,10 +49,16 @@ fn run_hub(next_launch: Option<ShowSignal>) -> RunResult {
     let rt = tokio::runtime::Runtime::new()?;
 
     let config_path = config::config_path()?;
-    let config = config::load_or_init(&config_path)?;
+    let mut config = config::load_or_init(&config_path)?;
     let db_path = storage::default_db_path(&config_path);
 
-    infrastructure::logging::init(&config.storage.logs)?;
+    // Trước mọi thứ ghi vào thư mục lưu trữ, kể cả nhật ký.
+    let recovered = storage::recover(&config_path, &config, &storage::ThisPc);
+    let waiting_logs = storage::bring_old_logs(&config_path, &mut config);
+    infrastructure::logging::init(&config.storage.logs, &config::StorageRoots::default().logs);
+    if !waiting_logs.is_empty() {
+        tracing::warn!(?waiting_logs, "old log files are still in their old folder");
+    }
 
     let pool = rt.block_on(infrastructure::database::init_pool(&db_path))?;
     let roots = config.storage.clone();
@@ -65,6 +71,7 @@ fn run_hub(next_launch: Option<ShowSignal>) -> RunResult {
     let state = AppState::new(pool, config, config_path, db_path);
     let window = AppWindow::new()?;
     ui_bridge::wire(&window, rt.handle(), &state);
+    ui_bridge::storage::show_recovery(&window, recovered);
     let tray = ui_bridge::shell::tray(&window);
     if let Some(signal) = next_launch {
         ui_bridge::shell::show_on_next_launch(&window, signal)?;

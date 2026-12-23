@@ -1,31 +1,120 @@
 use crate::{
     application::{health, portal, provider, storage},
-    config::{save, ProviderConfig, StorageRoots},
+    config::{self, AppConfig, ProviderConfig},
     domain::{
         analytics::{TopApplicationDto, UsageStatsDto},
         provider::{ProviderDescriptor, ProviderGrantRequest},
         time::now_millis,
     },
-    error::{AppError, CommandResult, PortalError},
-    infrastructure::portal_http::{ReqwestPortalHttp, DOC_TIMEOUT},
+    error::{AppError, AppResult, CommandResult, PortalError, StorageError, StorageReason},
+    infrastructure::{
+        disk,
+        portal_http::{ReqwestPortalHttp, DOC_TIMEOUT},
+    },
     state::AppState,
 };
 use serde_json::Value;
 use sqlx::Row;
+use std::path::{Path, PathBuf};
 
 pub async fn system_health(state: &AppState) -> CommandResult<health::HealthDto> {
     health::from_state(state).await.map_err(Into::into)
 }
 
-pub async fn storage_get_roots(state: &AppState) -> CommandResult<StorageRoots> {
-    Ok(state.config.read().await.storage.clone())
+/// Sáu thư mục lưu trữ; `true`: ổ đĩa của nó đang vắng.
+pub async fn storage_roots(state: &AppState) -> CommandResult<Vec<(PathBuf, bool)>> {
+    let roots = state.config.read().await.storage.clone();
+    // Hỏi ổ đĩa có thể chờ lâu (ổ đang ngủ).
+    blocking(move || {
+        Ok(roots
+            .paths()
+            .map(|p| (p.clone(), disk::volume_of(p).is_err()))
+            .into())
+    })
+    .await
 }
 
-pub async fn storage_set_roots(state: &AppState, roots: StorageRoots) -> CommandResult<()> {
-    let mut config = state.config.write().await;
-    storage::set_roots(&state.pool, &state.config_path, &mut config, roots)
-        .await
-        .map_err(Into::into)
+/// Chỗ người dùng chọn trong hộp thoại thư mục.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StorageChoice {
+    /// Mục được đổi, theo thứ tự `StorageRoots::paths`; `None`: cả sáu.
+    pub root: Option<usize>,
+    pub picked: PathBuf,
+}
+
+/// Xem trước việc chuyển; không đổi gì.
+pub async fn storage_preview(
+    state: &AppState,
+    choice: StorageChoice,
+) -> CommandResult<storage::MovePreview> {
+    let places = storage_places(state)?;
+    let config = state.config.read().await.clone();
+    blocking(move || Ok(plan_choice(&config, &choice, &places)?.preview())).await
+}
+
+fn plan_choice(
+    config: &AppConfig,
+    choice: &StorageChoice,
+    places: &storage::Places,
+) -> AppResult<storage::MovePlan> {
+    let to = storage::targets(&config.storage, choice.root, &choice.picked);
+    storage::plan(config, &to, places, &storage::ThisPc)
+}
+
+/// Chuyển thật, theo bản xem trước lập lại ngay lúc này: đĩa có thể đã đổi từ lúc người dùng xem.
+/// `progress` nhận 0..1.
+pub async fn storage_move(
+    state: &AppState,
+    choice: StorageChoice,
+    progress: impl Fn(f32) + Send + 'static,
+) -> CommandResult<storage::MoveReport> {
+    let places = storage_places(state)?;
+    let shared = state.clone();
+    let report = blocking(move || {
+        let (path, pc) = (&shared.config_path, &storage::ThisPc);
+        let config = shared.config.blocking_read().clone();
+        // Lần chuyển trước chưa dọn xong thì dọn trước: chỉ có một nhật ký chuyển.
+        storage::recover(path, &config, pc)?;
+        let plan = plan_choice(&config, &choice, &places)?;
+        storage::execute(path, &plan, pc, &progress, || {
+            let mut config = shared.config.blocking_write();
+            config::update(path, &mut config, |c| plan.apply(c))
+        })
+    })
+    .await?;
+    // Bảng này chỉ là bản sao của config, lần khởi động sau ghi lại.
+    let roots = state.config.read().await.storage.clone();
+    if let Err(e) = storage::ensure_roots(&state.pool, &roots).await {
+        tracing::warn!(code = e.code(), "saving storage locations failed");
+    }
+    Ok(report)
+}
+
+fn storage_places(state: &AppState) -> CommandResult<storage::Places> {
+    let mut off_limits = disk::system_folders();
+    off_limits.push(release_key_dir()?);
+    off_limits.extend(state.config_path.parent().map(Path::to_path_buf));
+    let exe = std::env::current_exe().map_err(AppError::from)?;
+    off_limits.extend(exe.parent().map(Path::to_path_buf));
+    Ok(storage::Places {
+        user: disk::user_folders(),
+        off_limits,
+    })
+}
+
+/// Việc đĩa chạy ngoài luồng của tokio. Nó chết giữa chừng thì nhật ký chuyển còn đó cho lần mở sau.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> AppResult<T> + Send + 'static,
+) -> CommandResult<T> {
+    let done = tokio::task::spawn_blocking(work).await;
+    let died = |e: tokio::task::JoinError| {
+        tracing::error!(%e, "storage work died");
+        AppError::from(StorageError {
+            reason: StorageReason::NotRestored,
+            item: String::new(),
+        })
+    };
+    Ok(done.map_err(died)??)
 }
 
 pub async fn analytics_usage_stats(state: &AppState) -> CommandResult<UsageStatsDto> {
@@ -65,9 +154,9 @@ pub async fn analytics_usage_stats(state: &AppState) -> CommandResult<UsageStats
 
 pub async fn analytics_set_tracking(state: &AppState, enabled: bool) -> CommandResult<()> {
     let mut config = state.config.write().await;
-    config.privacy.usage_tracking = enabled;
-    save(&state.config_path, &config)?;
-    Ok(())
+    Ok(config::update(&state.config_path, &mut config, |c| {
+        c.privacy.usage_tracking = enabled
+    })?)
 }
 
 // ---------------------------------------------------------------------------
@@ -320,7 +409,7 @@ pub async fn admin_products(state: &AppState) -> CommandResult<Vec<portal::admin
 }
 
 /// Nơi lưu khóa riêng phát hành tạo trong Hub: `%USERPROFILE%\PortableHub\release-keys`.
-fn release_key_dir() -> CommandResult<std::path::PathBuf> {
+fn release_key_dir() -> CommandResult<PathBuf> {
     Ok(dirs::home_dir()
         .ok_or_else(|| AppError::Config("không xác định được thư mục người dùng".into()))?
         .join("PortableHub")
@@ -381,6 +470,45 @@ mod tests {
         let key = ("portable-software-hub".into(), "99.0.0".into());
         notifications_mark_read(&state, vec![key]).await.unwrap();
         assert_eq!(read(portal_status(&state).await.unwrap()), [true]);
+    }
+
+    #[tokio::test]
+    async fn a_storage_move_updates_the_config_the_database_and_nothing_on_refusal() {
+        let (state, _config_dir) = state().await;
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join("cũ").join("PortableHub");
+        std::fs::create_dir_all(old.join("Apps/Sổ Cái")).unwrap();
+        std::fs::write(old.join("Apps/Sổ Cái/app.exe"), "app").unwrap();
+        // Không bao giờ để đường dẫn mặc định: đó là thư mục thật của người dùng.
+        state.config.write().await.storage = storage::targets(&Default::default(), None, &old);
+        config::save(&state.config_path, &*state.config.read().await).unwrap();
+
+        let choice = |picked: PathBuf| StorageChoice { root: None, picked };
+        let preview = storage_preview(&state, choice(dir.path().join("mới"))).await;
+        assert!(preview.unwrap().leaves_link);
+        let report = storage_move(&state, choice(dir.path().join("mới")), |_| ()).await;
+        assert!(report.unwrap().left.is_empty());
+
+        let apps = dir.path().join("mới").join("PortableHub").join("Apps");
+        assert_eq!(state.config.read().await.storage.apps, apps);
+        let saved = config::load_or_init(&state.config_path).unwrap();
+        assert_eq!(saved, *state.config.read().await);
+        let row: (String,) =
+            sqlx::query_as("SELECT path FROM storage_locations WHERE key = 'apps'")
+                .fetch_one(&state.pool)
+                .await
+                .unwrap();
+        assert_eq!(row.0, apps.to_string_lossy());
+        // App đã cài vẫn mở và gỡ được theo đường dẫn cũ.
+        let old_exe = old.join("Apps/Sổ Cái/app.exe");
+        assert_eq!(std::fs::read(&old_exe).unwrap(), b"app");
+        std::fs::remove_file(old_exe).unwrap();
+        assert!(!apps.join("Sổ Cái/app.exe").exists());
+        assert_eq!(storage_roots(&state).await.unwrap()[0], (apps, false));
+
+        let refused = storage_move(&state, choice(dir.path().join("mới")), |_| ()).await;
+        assert_eq!(refused.unwrap_err().code, "E-STO-014");
+        assert_eq!(saved, *state.config.read().await);
     }
 
     #[tokio::test]

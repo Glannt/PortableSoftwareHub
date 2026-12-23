@@ -2,20 +2,32 @@ use i_slint_backend_testing::{
     AccessibleRole, ElementHandle, TestingBackend, TestingBackendOptions,
 };
 use portable_software_hub_lib::{
-    application::portal::PortalView,
+    application::{
+        portal::PortalView,
+        storage::{Action, MovePreview, MoveReport, RootPreview},
+    },
     config::{CloseAction, ThemeMode},
-    error::{AppError, AppErrorDto},
+    error::{AppError, AppErrorDto, StorageError, StorageReason},
+    services::StorageChoice,
     ui_bridge::{
         apps::{finish_hub_update, wire_with, OpFuture, PortalOps},
-        settings::{apply_saved_roots, wire_close_action, wire_manifest},
+        settings::{wire_close_action, wire_manifest},
         shell::{wire as wire_shell, wire_tray},
+        storage::{
+            show_preview, show_recovery, show_result, wire_with as wire_storage, Progress,
+            StorageOps,
+        },
     },
-    Admin, AppWindow, HubTray, NotificationItem, Portal, ProductItem, SettingsData, Theme,
+    Admin, AppWindow, HubTray, MoveStage, NotificationItem, Portal, ProductItem, SettingsData,
+    StorageRow, Theme,
 };
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
-use std::sync::{
-    atomic::{AtomicBool, AtomicUsize, Ordering},
-    Arc, Mutex,
+use std::{
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        Arc, Mutex,
+    },
 };
 
 fn app() -> AppWindow {
@@ -262,6 +274,156 @@ fn async_results_come_back_through_the_event_loop() {
     assert!(!portal.get_busy() && !portal.get_hub_updating());
     assert!(portal.get_error().contains("Hub chưa được cập nhật"));
     assert!(has_label(&app, &portal.get_error()));
+
+    portal.set_error("".into());
+    storage_folders_move_from_the_settings_page(&app);
+}
+
+const FOLDERS: [&str; 6] = [
+    "Apps",
+    "Downloads",
+    "Cache",
+    "Backups",
+    "Repository",
+    "Logs",
+];
+/// Dài gần hết mức cho phép và không có dấu cách để xuống dòng.
+const LONG: &str = r"D:\Dữ-liệu-công-ty-và-các-ứng-dụng-nội-bộ-của-phòng-kế-toán-năm-2026\Kho-lưu-trữ-dùng-chung-cho-máy-tính-ở-văn-phòng-Hà-Nội\PortableHub";
+
+fn preview() -> MovePreview {
+    let roots = FOLDERS.iter().enumerate().map(|(i, folder)| RootPreview {
+        from: format!(r"C:\Users\Một người dùng có tên rất dài\PortableHub\{folder}").into(),
+        to: PathBuf::from(LONG).join(folder),
+        action: match i {
+            0 | 1 => Action::Move { copy: true },
+            2 => Action::Empty,
+            3 => Action::Stay,
+            4 => Action::Unchanged,
+            _ => Action::Logs,
+        },
+        files: if i < 2 { 1234 } else { 0 },
+        bytes: if i < 2 { 3 << 30 } else { 0 },
+    });
+    MovePreview {
+        roots: roots.collect(),
+        free: 120 << 30,
+        leaves_link: true,
+        needs_restart: true,
+    }
+}
+
+/// Giả lập phần đĩa của việc chuyển thư mục.
+#[derive(Default)]
+struct MockStorage {
+    /// `None`: người dùng bấm hủy trong hộp thoại Windows.
+    picked: Mutex<Option<PathBuf>>,
+    previewed: Mutex<Vec<StorageChoice>>,
+    moved: Mutex<Vec<StorageChoice>>,
+}
+
+impl StorageOps for MockStorage {
+    fn roots(&self) -> OpFuture<Vec<(PathBuf, bool)>> {
+        let base = if self.moved.lock().unwrap().is_empty() {
+            r"C:\cũ"
+        } else {
+            r"D:\mới"
+        };
+        let roots = FOLDERS.map(|f| (PathBuf::from(base).join(f), f == "Logs"));
+        Box::pin(async move { Ok(roots.into()) })
+    }
+    fn pick(&self, _owner: Option<isize>) -> OpFuture<Option<PathBuf>> {
+        let picked = self.picked.lock().unwrap().clone();
+        Box::pin(async move { Ok(picked) })
+    }
+    fn preview(&self, choice: StorageChoice) -> OpFuture<MovePreview> {
+        self.previewed.lock().unwrap().push(choice);
+        Box::pin(async { Ok(preview()) })
+    }
+    fn run(&self, choice: StorageChoice, progress: Progress) -> OpFuture<MoveReport> {
+        self.moved.lock().unwrap().push(choice);
+        Box::pin(async move {
+            progress(0.5);
+            Ok(MoveReport::default())
+        })
+    }
+}
+
+/// Chạy trong test có event loop ở trên.
+fn storage_folders_move_from_the_settings_page(app: &AppWindow) {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let mock = Arc::new(MockStorage::default());
+    wire_storage(app, rt.handle(), mock.clone());
+    // Đủ cao để thấy cả sáu dòng: test chỉ tìm được phần tử trong khung nhìn.
+    app.window()
+        .set_size(slint::LogicalSize::new(900.0, 1400.0));
+    app.set_page(2);
+    let (portal, admin) = (app.global::<Portal>(), app.global::<Admin>());
+    let data = app.global::<SettingsData>();
+    let first_root = |app: &AppWindow| {
+        let row = app.global::<SettingsData>().get_roots().row_data(0);
+        row.unwrap_or_default().path.to_string()
+    };
+    let idle = |app: &AppWindow| app.global::<SettingsData>().get_move_stage() == MoveStage::Idle;
+    run_until(app, |app| {
+        app.global::<SettingsData>().get_roots().row_count() == 6
+    });
+    assert!(has_label(app, r"Ứng dụng: C:\cũ\Apps"));
+    assert!(has_label(
+        app,
+        "Không thấy ổ đĩa này. Hãy cắm lại ổ đĩa hoặc đổi thư mục."
+    ));
+
+    // Hủy trong hộp thoại Windows.
+    click(app, "Đổi thư mục Tải về");
+    assert_eq!(data.get_move_stage(), MoveStage::Choosing);
+    run_until(app, |app| {
+        app.global::<SettingsData>().get_move_stage() == MoveStage::Idle
+    });
+    assert!(mock.previewed.lock().unwrap().is_empty());
+
+    // Hủy ở hộp thoại xác nhận.
+    *mock.picked.lock().unwrap() = Some(r"D:\".into());
+    let confirming =
+        |app: &AppWindow| app.global::<SettingsData>().get_move_stage() == MoveStage::Confirm;
+    click(app, "Đổi thư mục Tải về");
+    run_until(app, confirming);
+    let one = StorageChoice {
+        root: Some(1),
+        picked: r"D:\".into(),
+    };
+    assert_eq!(*mock.previewed.lock().unwrap(), [one]);
+    click(app, "Hủy");
+    assert!(idle(app) && mock.moved.lock().unwrap().is_empty());
+    assert!(!portal.get_busy() && !admin.get_busy());
+    assert_eq!(first_root(app), r"C:\cũ\Apps");
+
+    click(app, "Chuyển tất cả sang thư mục khác…");
+    run_until(app, confirming);
+    // Đang cài app: chưa chuyển được.
+    portal.set_busy(true);
+    data.invoke_confirm_move();
+    assert!(confirming(app) && mock.moved.lock().unwrap().is_empty());
+    portal.set_busy(false);
+    click(app, "Chuyển");
+    data.invoke_confirm_move();
+    let all = StorageChoice {
+        root: None,
+        picked: r"D:\".into(),
+    };
+    assert_eq!(*mock.moved.lock().unwrap(), [all], "chỉ chạy một lần");
+    assert_eq!(data.get_move_stage(), MoveStage::Moving);
+    assert!(
+        portal.get_busy() && admin.get_busy(),
+        "chặn thoát và cài app"
+    );
+    run_until(app, |app| {
+        let row = app.global::<SettingsData>().get_roots().row_data(0);
+        row.is_some_and(|r| r.path.starts_with("D:"))
+    });
+    assert!(!portal.get_busy() && !admin.get_busy());
+    assert!(has_label(app, "Đã chuyển xong"));
+    click(app, "Xong");
+    assert!(idle(app));
 }
 
 #[test]
@@ -360,30 +522,116 @@ fn invalid_manifest_reports_code() {
     assert!(data.get_message().contains("E-PROV-003"));
 }
 
-#[test]
-fn saved_roots_stay_after_save_and_errors_keep_reason() {
-    let app = app();
-    let data = app.global::<SettingsData>();
-    let saved: Vec<SharedString> = ["C:\\A", "C:\\B", "C:\\C", "C:\\D", "C:\\E", "C:\\F"]
-        .map(SharedString::from)
-        .to_vec();
-    apply_saved_roots(&app, saved.clone(), Ok(()));
-    assert_eq!(data.get_roots().iter().collect::<Vec<_>>(), saved);
-    assert_eq!(data.get_message(), "Đã lưu.");
-
-    let reason = "Storage root phải là đường dẫn tuyệt đối.";
-    apply_saved_roots(
-        &app,
-        Vec::new(),
-        Err(AppErrorDto {
-            code: "E-STORAGE".into(),
-            message: reason.into(),
-            retryable: false,
-            details: None,
-        }),
+/// Nút `label` nằm trọn trong cửa sổ 900x600.
+fn assert_button_inside(app: &AppWindow, label: &str) {
+    let button = ElementHandle::find_by_accessible_label(app, label)
+        .find(|e| e.accessible_role() == Some(AccessibleRole::Button))
+        .unwrap_or_else(|| panic!("no button {label}"));
+    let (pos, size) = (button.absolute_position(), button.size());
+    assert!(
+        pos.x >= 0.0 && pos.x + size.width <= 900.0,
+        "{label} {pos:?}"
     );
-    assert!(data.get_message().contains(reason));
-    assert_eq!(data.get_roots().row_count(), 6);
+    assert!(
+        pos.y >= 0.0 && pos.y + size.height <= 600.0,
+        "{label} {pos:?}"
+    );
+}
+
+#[test]
+fn storage_rows_and_dialog_fit_the_smallest_window_with_long_paths() {
+    let app = app();
+    app.window().set_size(slint::LogicalSize::new(900.0, 600.0));
+    let data = app.global::<SettingsData>();
+    let rows = FOLDERS.map(|folder| StorageRow {
+        path: format!(r"{LONG}\{folder}").into(),
+        missing: false,
+    });
+    data.set_roots(ModelRc::new(VecModel::from(rows.to_vec())));
+    app.set_page(2);
+    assert_button_inside(&app, "Chuyển tất cả sang thư mục khác…");
+    assert_button_inside(&app, "Đổi thư mục Ứng dụng");
+    // Đường dẫn chỉ đọc, bản đầy đủ có cho trình đọc màn hình.
+    assert!(has_label(&app, &format!(r"Ứng dụng: {LONG}\Apps")));
+
+    show_preview(&app, None, &preview());
+    assert!(has_label(&app, "Chuyển thư mục lưu trữ?"));
+    assert!(has_label(&app, &format!(r"Đến {LONG}\Apps")));
+    assert_eq!(data.get_move_rows().row_count(), 6);
+    for label in ["Chuyển", "Hủy"] {
+        assert_button_inside(&app, label);
+    }
+    // Đổi một mục thì chỉ hỏi về mục đó.
+    show_preview(&app, Some(1), &preview());
+    assert_eq!(data.get_move_rows().row_count(), 1);
+    assert_eq!(data.get_move_rows().row_data(0).unwrap().label, "Tải về");
+
+    let left = MoveReport {
+        left: vec![format!(r"{LONG}\Downloads.psh-moving").into()],
+    };
+    show_result(&app, Ok(left));
+    assert!(data.get_move_result().contains("Đừng xóa liên kết"));
+    assert!(data.get_move_result().contains("Downloads.psh-moving"));
+    assert_button_inside(&app, "Xong");
+}
+
+#[test]
+fn a_refused_move_says_why_and_names_the_item() {
+    let app = app();
+    let refused = || {
+        AppError::from(StorageError {
+            reason: StorageReason::AppRunning,
+            item: "Sổ Cái.exe".into(),
+        })
+    };
+    show_result(&app, Err(refused().into()));
+    assert!(has_label(&app, "Chưa chuyển được"));
+    let text = app.global::<SettingsData>().get_move_result();
+    assert!(text.contains("đóng nó") && text.contains("Sổ Cái.exe"));
+    click(&app, "Xong");
+    assert!(!has_label(&app, "Chưa chuyển được"));
+
+    // Lúc khởi động: không có gì để nói thì im lặng.
+    let portal = app.global::<Portal>();
+    show_recovery(&app, Ok(MoveReport::default()));
+    assert_eq!(portal.get_error(), "");
+    show_recovery(&app, Err(refused()));
+    assert!(portal.get_error().contains("Sổ Cái.exe"));
+}
+
+#[test]
+fn move_dialog_owns_the_keyboard_and_gives_way_to_the_close_dialog() {
+    use slint::platform::Key;
+    let rig = close_rig(CloseAction::Ask);
+    let app = &rig.app;
+    let data = app.global::<SettingsData>();
+    show_preview(app, None, &preview());
+    press(app, "a");
+    assert_eq!(app.get_query(), "");
+    press(app, Key::Tab);
+    press(app, Key::Return);
+    assert_eq!(data.get_move_stage(), MoveStage::Idle, "Tab tới Hủy");
+
+    show_preview(app, None, &preview());
+    press(app, Key::Escape);
+    assert_eq!(data.get_move_stage(), MoveStage::Idle);
+
+    // Đang chuyển: Esc và Enter không làm gì, thoát bị chặn, thu xuống khay thì được.
+    show_preview(app, None, &preview());
+    app.global::<Portal>().set_busy(true);
+    data.set_move_stage(MoveStage::Moving);
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(16));
+    press(app, Key::Escape);
+    press(app, Key::Return);
+    assert_eq!(data.get_move_stage(), MoveStage::Moving);
+    app.invoke_close_window();
+    assert!(has_label(app, "Đóng Hub?") && !has_label(app, "Đang chuyển thư mục…"));
+    click(app, "Thoát Hub");
+    assert!(!rig.window_file.exists(), "không được thoát");
+    assert!(has_label(app, "Đang chuyển thư mục…"));
+    app.invoke_close_window();
+    click(app, "Thu xuống khay");
+    assert!(app.get_hidden());
 }
 
 #[test]

@@ -1,16 +1,15 @@
-//! Trang Cài đặt: theme, thư mục lưu trữ, quyền riêng tư, quyền provider, kiểm manifest.
+//! Trang Cài đặt: theme, quyền riêng tư, quyền provider, kiểm manifest.
 
 use super::{run_async, shell};
 use crate::{
-    config::{self, CloseAction, StorageRoots, ThemeMode},
+    config::{self, CloseAction, ThemeMode},
     domain::provider::{ProviderCapability, ProviderDescriptor, ProviderGrantRequest},
     error::{AppErrorDto, AppResult, CommandResult},
     services,
     state::AppState,
     view_model, AppWindow, GrantRow, SettingsData, Theme,
 };
-use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
-use std::path::PathBuf;
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use tokio::runtime::Handle;
 
 pub fn wire(window: &AppWindow, rt: &Handle, state: &AppState) {
@@ -41,34 +40,6 @@ pub fn wire(window: &AppWindow, rt: &Handle, state: &AppState) {
                         set_message(w, "Không lưu được giao diện.");
                     }
                 },
-            );
-        }
-    });
-
-    data.on_save_roots({
-        let (weak, rt, state) = (window.as_weak(), rt.clone(), state.clone());
-        move |paths| {
-            let saved: Vec<SharedString> = paths.iter().collect();
-            let p: Vec<PathBuf> = saved.iter().map(|s| PathBuf::from(s.as_str())).collect();
-            let Ok([apps, downloads, cache, backups, repository, logs]) =
-                <[PathBuf; 6]>::try_from(p)
-            else {
-                return;
-            };
-            let roots = StorageRoots {
-                apps,
-                downloads,
-                cache,
-                backups,
-                repository,
-                logs,
-            };
-            let state = state.clone();
-            run_async(
-                &rt,
-                weak.clone(),
-                async move { services::storage_set_roots(&state, roots).await },
-                move |w, r| apply_saved_roots(w, saved, r),
             );
         }
     });
@@ -229,30 +200,12 @@ fn load(window: &AppWindow, rt: &Handle, state: &AppState) {
         window.as_weak(),
         async move {
             (
-                services::storage_get_roots(&state).await,
                 services::analytics_usage_stats(&state).await,
                 services::provider_list(&state).await,
             )
         },
-        |w, (roots, stats, providers)| {
+        |w, (stats, providers)| {
             let data = w.global::<SettingsData>();
-            match roots {
-                Ok(r) => {
-                    let paths: Vec<SharedString> = [
-                        r.apps,
-                        r.downloads,
-                        r.cache,
-                        r.backups,
-                        r.repository,
-                        r.logs,
-                    ]
-                    .iter()
-                    .map(|p| p.display().to_string().into())
-                    .collect();
-                    data.set_roots(ModelRc::new(VecModel::from(paths)));
-                }
-                Err(e) => tracing::warn!(code = %e.code, "storage_get_roots failed"),
-            }
             match stats {
                 Ok(s) => data.set_tracking(s.tracking_enabled),
                 Err(e) => tracing::warn!(code = %e.code, "analytics_usage_stats failed"),
@@ -263,19 +216,6 @@ fn load(window: &AppWindow, rt: &Handle, state: &AppState) {
             }
         },
     );
-}
-
-/// Kết quả "Lưu cấu hình". Thành công thì `roots` giữ giá trị vừa lưu, vì trang được dựng lại mỗi lần mở.
-pub fn apply_saved_roots(w: &AppWindow, saved: Vec<SharedString>, result: CommandResult<()>) {
-    match result {
-        Ok(()) => {
-            w.global::<SettingsData>()
-                .set_roots(ModelRc::new(VecModel::from(saved)));
-            set_message(w, "Đã lưu.");
-        }
-        // Lỗi kiểm đường dẫn có lý do tiếng Việt từ backend: hiện nguyên.
-        Err(e) => set_message(w, &format!("{} — {}", e.code, e.message)),
-    }
 }
 
 fn apply_grants(

@@ -12,6 +12,7 @@ use slint::winit_030::winit::{
     event::WindowEvent,
     monitor::MonitorHandle,
     platform::windows::{BackdropType, CornerPreference, WindowExtWindows},
+    raw_window_handle::{HasWindowHandle, RawWindowHandle},
     window::{ResizeDirection, Theme as WinitTheme, Window as WinitWindow},
 };
 // shortcut: API riêng của Slint, bản ghim `=1.19.1` nên không tự đổi; Slint chưa có API công khai để đóng
@@ -426,6 +427,19 @@ pub fn sync_window_theme(app: &AppWindow) {
         _ => None,
     };
     app.window().with_winit_window(|w| w.set_theme(theme));
+}
+
+/// HWND của cửa sổ, để hộp thoại Windows mở đúng trên nó. `None` khi chưa có cửa sổ thật.
+pub fn native_handle(app: &AppWindow) -> Option<isize> {
+    let handle = app.window().with_winit_window(|w| {
+        w.window_handle()
+            .ok()
+            .and_then(|handle| match handle.as_raw() {
+                RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
+                _ => None,
+            })
+    });
+    handle.flatten()
 }
 
 fn show(app: &AppWindow) {

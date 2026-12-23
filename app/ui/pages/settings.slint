@@ -2,10 +2,10 @@ import { TextEdit } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { GlassPanel } from "../components/glass-panel.slint";
 import { PillButton } from "../components/button.slint";
-import { TextField } from "../components/text-field.slint";
 import { Section } from "../components/section.slint";
 import { Choice } from "../components/choice.slint";
 import { Toggle } from "../components/toggle.slint";
+import { MoveRow, MoveStage } from "../components/move-dialog.slint";
 
 // Một capability của một provider. `capability == ""`: provider không khai báo capability có side-effect.
 export struct GrantRow {
@@ -15,6 +15,17 @@ export struct GrantRow {
     capability: string,
     label: string,
     granted: bool,
+}
+
+// Một thư mục lưu trữ. `missing`: ổ đĩa của nó đang vắng.
+export struct StorageRow {
+    path: string,
+    missing: bool,
+}
+
+export struct RootName {
+    label: string,
+    hint: string,
 }
 
 // Tab chọn theme chỉ có icon; nhãn tiếng Việt nằm ở accessible-label. Nhóm tab quyết định tab nào
@@ -55,13 +66,32 @@ component ThemeTab inherits Rectangle {
 // Trạng thái trang Cài đặt; Rust (ui_bridge/settings.rs) đặt các property và xử lý callback.
 export global SettingsData {
     // Thứ tự: apps, downloads, cache, backups, repository, logs.
-    in-out property <[string]> roots;
+    in property <[StorageRow]> roots;
+    // Cùng thứ tự với `roots`.
+    out property <[RootName]> root-names: [
+        { label: "Ứng dụng", hint: "Ứng dụng cài mới từ Hub nằm ở đây" },
+        { label: "Tải về", hint: "Tệp đang tải và đã tải xong" },
+        { label: "Bộ nhớ đệm", hint: "Siêu dữ liệu provider, biểu tượng" },
+        { label: "Sao lưu", hint: "Chính sách sao lưu của từng bản cài" },
+        { label: "Kho", hint: "Manifest tự tạo" },
+        { label: "Nhật ký", hint: "Nhật ký hoạt động của ứng dụng" },
+    ];
+    // Chuyển thư mục; hộp thoại nằm trong AppWindow.
+    in-out property <MoveStage> move-stage;
+    in property <[MoveRow]> move-rows;
+    in property <string> move-summary;
+    in property <string> move-notes;
+    in property <float> move-progress;
+    in property <string> move-result;
+    in property <bool> move-failed;
+    // Chọn thư mục mới cho mục thứ i của `roots`; -1: cho cả sáu mục.
+    callback change-root(int);
+    callback confirm-move();
     in property <bool> tracking;
     in property <[GrantRow]> grants;
     in property <string> message;
     // "" | "valid" | "invalid".
     in property <string> manifest-state;
-    callback save-roots([string]);
     callback set-tracking(bool);
     callback set-grant(string, string, bool);
     callback revoke(string);
@@ -81,19 +111,54 @@ component Hint inherits Text {
     accessible-role: none;
 }
 
-component RootField inherits VerticalLayout {
-    in property <string> label;
-    in property <string> hint;
-    in-out property <string> text;
-    spacing: 2px;
+component RootLine inherits HorizontalLayout {
+    in property <RootName> name;
+    in property <StorageRow> location;
+    in property <bool> enabled;
+    callback change();
+    spacing: 16px;
 
-    TextField {
-        label: root.label;
-        text <=> root.text;
+    VerticalLayout {
+        horizontal-stretch: 1;
+        spacing: 2px;
+
+        Text {
+            text: root.name.label;
+            color: Theme.text;
+            font-size: 13px;
+            font-weight: 600;
+            accessible-role: none;
+        }
+
+        Text {
+            text: root.location.path;
+            color: Theme.text;
+            font-size: 13px;
+            overflow: elide;
+            accessible-role: AccessibleRole.text;
+            accessible-label: "\{root.name.label}: \{root.location.path}";
+        }
+
+        Text {
+            text: root.location.missing ? "Không thấy ổ đĩa này. Hãy cắm lại ổ đĩa hoặc đổi thư mục." : root.name.hint;
+            color: root.location.missing ? Theme.danger : Theme.text-muted;
+            font-size: 12px;
+            overflow: elide;
+            accessible-role: AccessibleRole.text;
+            accessible-label: self.text;
+        }
     }
 
-    Hint {
-        text: root.hint;
+    VerticalLayout {
+        alignment: center;
+
+        PillButton {
+            text: "Đổi…";
+            primary: false;
+            enabled: root.enabled;
+            accessible-label: "Đổi thư mục \{root.name.label}";
+            clicked => { root.change(); }
+        }
     }
 }
 
@@ -263,62 +328,30 @@ export component SettingsPage inherits VerticalLayout {
         title: "Thư mục lưu trữ";
 
         Card {
-            Hint {
-                text: "Mọi đường dẫn được kiểm tra trước khi ghi cấu hình.";
-            }
-
-            apps := RootField {
-                label: "Ứng dụng";
-                hint: "Ứng dụng cài mới từ Hub nằm ở đây; ứng dụng đã cài giữ nguyên chỗ cũ";
-                text: SettingsData.roots[0];
-            }
-
-            downloads := RootField {
-                label: "Tải về";
-                hint: "Tệp đang tải và đã tải xong";
-                text: SettingsData.roots[1];
-            }
-
-            cache := RootField {
-                label: "Bộ nhớ đệm";
-                hint: "Siêu dữ liệu provider, biểu tượng";
-                text: SettingsData.roots[2];
-            }
-
-            backups := RootField {
-                label: "Sao lưu";
-                hint: "Chính sách sao lưu của từng bản cài";
-                text: SettingsData.roots[3];
-            }
-
-            repository := RootField {
-                label: "Kho";
-                hint: "Manifest tự tạo";
-                text: SettingsData.roots[4];
-            }
-
-            logs := RootField {
-                label: "Nhật ký";
-                hint: "Nhật ký hoạt động của ứng dụng";
-                text: SettingsData.roots[5];
-            }
-
             HorizontalLayout {
-                alignment: start;
+                spacing: 16px;
 
-                PillButton {
-                    text: "Lưu cấu hình";
-                    clicked => {
-                        SettingsData.save-roots([
-                            apps.text,
-                            downloads.text,
-                            cache.text,
-                            backups.text,
-                            repository.text,
-                            logs.text
-                        ]);
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+
+                    Hint {
+                        text: "Hub tự chuyển tệp sang chỗ mới, kiểm tra xong mới xóa bản cũ. Đừng tự cắt dán các thư mục này.";
                     }
                 }
+
+                PillButton {
+                    text: "Chuyển tất cả sang thư mục khác…";
+                    enabled: SettingsData.move-stage == MoveStage.idle;
+                    clicked => { SettingsData.change-root(-1); }
+                }
+            }
+
+            for row[i] in SettingsData.roots: RootLine {
+                name: SettingsData.root-names[i];
+                location: row;
+                enabled: SettingsData.move-stage == MoveStage.idle;
+                change => { SettingsData.change-root(i); }
             }
         }
     }

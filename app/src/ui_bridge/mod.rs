@@ -6,6 +6,7 @@ pub mod apps;
 pub mod home;
 pub mod settings;
 pub mod shell;
+pub mod storage;
 
 use crate::{config, infrastructure::tray, state::AppState, AppWindow};
 use std::future::Future;
@@ -19,6 +20,7 @@ pub fn wire(window: &AppWindow, rt: &tokio::runtime::Handle, state: &AppState) {
     admin::wire(window, rt, state);
     home::wire(window, rt, state);
     settings::wire(window, rt, state);
+    storage::wire(window, rt, state);
     settings::wire_close_action(window, ui.close_action, {
         let state = state.clone();
         move |action| {
