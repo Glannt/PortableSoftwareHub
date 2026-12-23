@@ -72,6 +72,7 @@ pub async fn storage_move(
     let places = storage_places(state)?;
     let shared = state.clone();
     let result = blocking(move || {
+        let _job = shared.storage_job.lock().unwrap_or_else(|e| e.into_inner());
         let (path, pc) = (&shared.config_path, &storage::ThisPc);
         let config = shared.config.blocking_read().clone();
         // Lần chuyển trước chưa dọn xong thì dọn trước: chỉ có một nhật ký chuyển.
@@ -94,9 +95,14 @@ pub async fn storage_move(
 /// Làm nốt lần chuyển thư mục còn dở. Chưa được thì không cài hay chuyển thêm gì: bộ cài sẽ ghi vào chỗ mà
 /// thư mục cũ phải về.
 async fn settle_storage(state: &AppState) -> CommandResult<()> {
-    let config = state.config.read().await.clone();
-    let path = state.config_path.clone();
-    let report = blocking(move || storage::recover(&path, &config, &storage::ThisPc)).await?;
+    let shared = state.clone();
+    let report = blocking(move || {
+        let _job = shared.storage_job.lock().unwrap_or_else(|e| e.into_inner());
+        // Đọc config sau khi có khóa: việc trước đó có thể vừa đổi nó.
+        let config = shared.config.blocking_read().clone();
+        storage::recover(&shared.config_path, &config, &storage::ThisPc)
+    })
+    .await?;
     if !report.left.is_empty() {
         tracing::warn!(left = ?report.left, "old storage folders still hold files");
     }
@@ -546,6 +552,18 @@ mod tests {
         assert!(codes.iter().all(|c| c == "E-STO-016"), "{codes:?}");
         std::fs::rename(&journal, dir.path().join("để riêng.json")).unwrap();
         settle_storage(&state).await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn only_one_storage_job_runs_at_a_time() {
+        let (state, _dir) = state().await;
+        let held = state.storage_job.lock().unwrap();
+        let other = state.clone();
+        let waiting = tokio::spawn(async move { settle_storage(&other).await });
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert!(!waiting.is_finished());
+        drop(held);
+        waiting.await.unwrap().unwrap();
     }
 
     #[tokio::test]

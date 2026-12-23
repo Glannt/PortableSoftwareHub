@@ -807,13 +807,21 @@ fn an_unusable_journal_is_named_and_can_be_put_away() {
     let foreign = journal_of(&mut prepared(scenario));
     let mut room = prepared(scenario);
     let own = journal_of(&mut room);
-    for text in ["", "{}", "không phải json", &own[..own.len() / 2], &foreign] {
+    for text in [
+        "",
+        "{}",
+        "không phải json",
+        &own[..own.find("\"moves\"").unwrap()],
+        &foreign,
+    ] {
         room.write("config/move-journal.json", text);
         let before = room.snapshot();
         match room.restart(&Fake::default()) {
             Err(AppError::Storage(e)) => {
                 assert_eq!(e.reason, StorageReason::BadJournal);
                 assert!(e.item.ends_with("move-journal.json"), "{}", e.item);
+                let found = room.at("home/PortableHub/Apps.psh-moving");
+                assert!(e.item.contains(&found.display().to_string()), "{}", e.item);
             }
             other => panic!("{other:?}"),
         }
@@ -891,6 +899,87 @@ fn a_restored_move_with_a_missing_drive_does_not_block_the_next_one() {
     }
     room.go(Some(0), "home/Kho", &Fake::default()).unwrap();
     assert_eq!(room.read("home/PortableHub/Apps/Sổ Cái/app.exe"), "app");
+    // Lần chuyển mới không làm Hub quên bản chép dở ở ổ kia.
+    fs::rename(room.at("rút ra"), room.at("Other")).unwrap();
+    assert!(room.at("Other/Apps.psh-new").is_dir());
+    room.restart(&Fake::default()).unwrap();
+    room.assert_tidy();
+    assert_eq!(room.read("home/Kho/Apps/Sổ Cái/app.exe"), "app");
+}
+
+/// Chưa chốt mà bản gốc biến mất dù ổ đĩa vẫn trả lời: bản chép có thể là bản duy nhất, phải giữ.
+#[test]
+fn a_missing_original_is_never_counted_as_restored() {
+    let scenario: Scenario = (&[], Some(0), "Other");
+    let mut room = prepared(&scenario);
+    let before = room.snapshot();
+    let (_, commit) = step_count(&scenario);
+    let pc = Fake {
+        crash_at: Some(commit),
+        ..Default::default()
+    };
+    let _ = catch_unwind(AssertUnwindSafe(|| room.go(Some(0), "Other", &pc)));
+    let aside = room.at("home/PortableHub/Apps.psh-moving");
+    fs::rename(&aside, room.at("home/mất")).unwrap();
+    for _ in 0..2 {
+        assert_eq!(
+            reason(room.restart(&Fake::default())),
+            StorageReason::NotRestored
+        );
+        assert_eq!(room.read("Other/Apps.psh-new/Sổ Cái/app.exe"), "app");
+        assert!(room.at("config/move-journal.json").is_file());
+    }
+    fs::rename(room.at("home/mất"), &aside).unwrap();
+    room.restart(&Fake::default()).unwrap();
+    assert_eq!(room.snapshot(), before);
+}
+
+/// Bản mới thiếu tệp hay sai cỡ thì không xóa gì ở bản cũ.
+#[test]
+fn the_old_copy_is_kept_when_the_new_one_is_not_complete() {
+    for broken in ["gone", "short"] {
+        let mut room = Room::new();
+        let file = room.at("Other/Apps/Sổ Cái/uninstall.exe");
+        let pc = Fake {
+            before: Some((
+                "delete old",
+                Box::new(move || match broken {
+                    "gone" => fs::remove_file(&file).unwrap(),
+                    _ => fs::write(&file, "").unwrap(),
+                }),
+            )),
+            ..Default::default()
+        };
+        let report = room.go(Some(0), "Other", &pc).unwrap();
+        assert_eq!(report.left, [room.at("home/PortableHub/Apps.psh-moving")]);
+        let old = room.tree("home/PortableHub/Apps.psh-moving");
+        assert_eq!(old.values().filter(|v| v.starts_with("file")).count(), 4);
+    }
+}
+
+#[test]
+fn every_old_folder_to_keep_is_named() {
+    let scenario: Scenario = (&[], None, "Other");
+    let mut room = prepared(&scenario);
+    let (_, commit) = step_count(&scenario);
+    let pc = Fake {
+        // Sau khi cả hai thư mục đã vào chỗ mới.
+        crash_at: Some(commit + 3),
+        ..Default::default()
+    };
+    let _ = catch_unwind(AssertUnwindSafe(|| room.go(None, "Other", &pc)));
+    let (from, to) = (room.at("Other"), room.at("rút ra"));
+    fs::rename(from, to).unwrap();
+    match room.restart(&Fake::default()) {
+        Err(AppError::Storage(e)) => {
+            assert_eq!(e.reason, StorageReason::KeepOld);
+            for name in ["Apps", "Downloads"] {
+                let old = room.at(&format!("home/PortableHub/{name}.psh-moving"));
+                assert!(e.item.contains(&old.display().to_string()), "{}", e.item);
+            }
+        }
+        other => panic!("{other:?}"),
+    }
 }
 
 #[test]

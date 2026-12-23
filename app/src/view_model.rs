@@ -82,9 +82,9 @@ pub fn error_message(code: &str) -> String {
         "E-STO-013" => "Lần chuyển thư mục trước chưa dọn xong. Đừng xóa hay sửa các thư mục lưu trữ. Hãy đóng các app, cắm lại ổ đĩa nếu nó đang vắng, rồi thử lại.".into(),
         "E-STO-014" => "Thư mục đã ở đúng chỗ này rồi.".into(),
         "E-STO-015" => "Lần chuyển thư mục trước chưa xong vì có tệp mới ở thư mục dưới đây, và Hub không trộn hai bản. Hãy dời thư mục đó sang nơi khác, đừng xóa, rồi thử lại.".into(),
-        "E-STO-016" => "Không đọc được ghi chép của lần chuyển thư mục trước nên Hub không đoán và không đổi gì. Hãy xem cạnh các thư mục lưu trữ: thư mục có đuôi .psh-moving hay .psh-new có thể là bản duy nhất, đừng xóa. Sau đó đổi tên tệp dưới đây rồi thử lại.".into(),
+        "E-STO-016" => "Không đọc được ghi chép (move-journal.json) của lần chuyển thư mục trước nên Hub chưa đổi gì. Trước hết hãy thử lại. Nếu vẫn lỗi, tìm ở cả chỗ cũ lẫn chỗ mới các thư mục có đuôi .psh-moving hoặc .psh-new: đó có thể là bản duy nhất, đừng xóa. Đổi chúng về tên gốc, ví dụ Apps.psh-moving thành Apps; có cả hai thì dùng bản .psh-moving. Làm xong mới đổi tên tệp move-journal.json.".into(),
         "E-STO-017" => "Tệp này chỉ nằm trên đám mây (như OneDrive). Hãy tải nó về máy rồi thử lại.".into(),
-        "E-STO-018" => "Đã đổi sang thư mục mới nhưng không thấy tệp ở đó, có thể vì ổ đĩa mới vừa bị rút. Hãy giữ nguyên thư mục dưới đây, đó là bản còn lại. Cắm lại ổ đĩa rồi mở lại Hub để Hub làm nốt.".into(),
+        "E-STO-018" => "Đã đổi sang thư mục mới nhưng không thấy tệp ở đó, có thể vì ổ đĩa mới vừa bị rút. Hãy giữ nguyên các thư mục dưới đây, đó là bản còn lại. Cắm lại ổ đĩa rồi mở lại Hub để Hub làm nốt.".into(),
         _ => format!("Đã có lỗi ({code}). Hãy thử lại."),
     }
 }
