@@ -4,6 +4,7 @@ use crate::{
     domain::{
         analytics::{TopApplicationDto, UsageStatsDto},
         provider::{ProviderDescriptor, ProviderGrantRequest},
+        time::now_millis,
     },
     error::{AppError, CommandResult, PortalError},
     infrastructure::portal_http::{ReqwestPortalHttp, DOC_TIMEOUT},
@@ -118,14 +119,28 @@ async fn portal_host(state: &AppState) -> portal::WindowsHost {
 async fn portal_view(state: &AppState) -> CommandResult<portal::PortalView> {
     let root = portal::root_key()?;
     let host = portal_host(state).await;
-    Ok(portal::view(
+    let mut view = portal::view(
         &state.pool,
         &root,
         chrono::Utc::now(),
         &host,
         &state.portal_latest,
     )
-    .await?)
+    .await?;
+    // Lỗi lưu thông báo không được làm hỏng danh sách app.
+    match portal::sync_notifications(&state.pool, &view, now_millis()).await {
+        Ok(list) => view.notifications = list,
+        Err(e) => tracing::warn!(code = e.code(), "notification sync failed"),
+    }
+    Ok(view)
+}
+
+/// Đánh dấu đã đọc các cặp (id sản phẩm, phiên bản).
+pub async fn notifications_mark_read(
+    state: &AppState,
+    keys: Vec<(String, String)>,
+) -> CommandResult<()> {
+    Ok(portal::mark_notifications_read(&state.pool, &keys, now_millis()).await?)
 }
 
 pub async fn portal_status(state: &AppState) -> CommandResult<portal::PortalView> {
@@ -330,4 +345,52 @@ pub async fn admin_save_product(
     };
     portal::admin::save_product(&state.pool, &worker_http()?, &product, create, new_key).await?;
     Ok(key_path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn state() -> (AppState, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("t.db");
+        let pool = crate::infrastructure::database::init_pool(&db)
+            .await
+            .unwrap();
+        let state = AppState::new(pool, Default::default(), dir.path().join("c.toml"), db);
+        (state, dir)
+    }
+
+    #[tokio::test]
+    async fn portal_view_lists_notifications_and_mark_read_is_stored() {
+        let (state, _dir) = state().await;
+        let offered = portal::PortalView {
+            hub_update: Some(portal::HubUpdate {
+                version: "99.0.0".into(),
+                portable: false,
+            }),
+            ..Default::default()
+        };
+        portal::sync_notifications(&state.pool, &offered, 1)
+            .await
+            .unwrap();
+        let read =
+            |v: portal::PortalView| v.notifications.iter().map(|n| n.read).collect::<Vec<_>>();
+        assert_eq!(read(portal_status(&state).await.unwrap()), [false]);
+
+        let key = ("portable-software-hub".into(), "99.0.0".into());
+        notifications_mark_read(&state, vec![key]).await.unwrap();
+        assert_eq!(read(portal_status(&state).await.unwrap()), [true]);
+    }
+
+    #[tokio::test]
+    async fn portal_view_survives_a_notification_storage_failure() {
+        let (state, _dir) = state().await;
+        sqlx::query("DROP TABLE notifications")
+            .execute(&state.pool)
+            .await
+            .unwrap();
+        let view = portal_status(&state).await.unwrap();
+        assert!(view.notifications.is_empty());
+    }
 }

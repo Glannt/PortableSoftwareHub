@@ -1,6 +1,6 @@
 //! Logic hiển thị thuần cho giao diện: nút nào hiện, câu lỗi, lọc tìm kiếm, chữ viết tắt.
 
-use crate::application::portal::ProductView;
+use crate::application::portal::{Notification, NotificationStatus, ProductView};
 
 /// Các nguyên âm có dấu (chữ thường, dựng sẵn) theo chữ gốc.
 const FOLD_TABLE: [(char, &str); 6] = [
@@ -117,14 +117,34 @@ pub fn tile_hue(id: &str) -> i32 {
 
 /// `dd/MM/yyyy HH:mm` theo giờ máy; không đọc được thì trả nguyên chuỗi.
 pub fn format_expiry(iso: &str) -> String {
-    chrono::DateTime::parse_from_rfc3339(iso).map_or_else(
-        |_| iso.to_string(),
-        |t| {
-            t.with_timezone(&chrono::Local)
-                .format("%d/%m/%Y %H:%M")
-                .to_string()
-        },
-    )
+    chrono::DateTime::parse_from_rfc3339(iso)
+        .map_or_else(|_| iso.to_string(), |t| format_time(t.to_utc()))
+}
+
+/// `dd/MM/yyyy HH:mm` theo giờ máy.
+pub fn format_time(time: chrono::DateTime<chrono::Utc>) -> String {
+    time.with_timezone(&chrono::Local)
+        .format("%d/%m/%Y %H:%M")
+        .to_string()
+}
+
+pub fn notification_status(status: NotificationStatus) -> &'static str {
+    match status {
+        NotificationStatus::Available => "Có thể cập nhật",
+        NotificationStatus::Installed => "Đã cài",
+        NotificationStatus::Superseded => "Đã có bản mới hơn",
+        NotificationStatus::NotInstalled => "Chưa cài",
+        NotificationStatus::Unknown => "Chưa kiểm tra được",
+    }
+}
+
+/// Bản đang cài; app đã gỡ thì nói bản có lúc nhận thông báo.
+pub fn notification_installed(n: &Notification) -> String {
+    match (&n.installed, &n.from_version) {
+        (Some(version), _) => version.clone(),
+        (None, Some(before)) => format!("Chưa cài (trước đó {before})"),
+        (None, None) => "Chưa cài".into(),
+    }
 }
 
 #[cfg(test)]
@@ -137,6 +157,7 @@ mod tests {
             display_name: name.into(),
             installed_version: None,
             latest_version: None,
+            allowed: true,
             can_install: false,
             can_update: false,
             can_open: false,

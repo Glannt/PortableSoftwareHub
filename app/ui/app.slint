@@ -4,16 +4,16 @@ import { GlassPanel } from "components/glass-panel.slint";
 import { TitleBar } from "components/title-bar.slint";
 import { NavRail } from "components/nav-rail.slint";
 import { Toast } from "components/toast.slint";
-import { PillButton } from "components/button.slint";
-import { AppsPage, Portal, ProductItem } from "pages/apps.slint";
+import { AppsPage, Portal, ProductItem, NotificationItem } from "pages/apps.slint";
 import { HomePage, HomeData } from "pages/home.slint";
 import { SettingsPage, SettingsData, GrantRow } from "pages/settings.slint";
+import { NotificationPage } from "pages/notification.slint";
 import { AboutPage } from "pages/about.slint";
 import { SignInPage } from "pages/sign-in.slint";
 import { SyncPage } from "pages/sync.slint";
 import { AdminPage, Admin, AccountRow, PermRow, ProductRow } from "pages/admin.slint";
 
-export { Theme, Portal, ProductItem, HomeData, SettingsData, GrantRow, Admin, AccountRow, PermRow, ProductRow }
+export { Theme, Portal, ProductItem, NotificationItem, HomeData, SettingsData, GrantRow, Admin, AccountRow, PermRow, ProductRow }
 
 // Vùng mép để đổi kích thước. `direction` theo thứ tự winit ResizeDirection:
 // 0 East, 1 North, 2 NorthEast, 3 NorthWest, 4 South, 5 SouthEast, 6 SouthWest, 7 West.
@@ -29,8 +29,10 @@ component ResizeEdge inherits TouchArea {
 }
 
 export component AppWindow inherits Window {
-    // 0 Trang chủ, 1 Ứng dụng, 2 Cài đặt, 3 Giới thiệu, 4 Quản trị.
+    // 0 Trang chủ, 1 Ứng dụng, 2 Cài đặt, 3 Giới thiệu, 4 Quản trị, 5 chi tiết thông báo.
     in-out property <int> page: 0;
+    // Trang quay về từ chi tiết thông báo.
+    property <int> page-before-notice;
     in-out property <string> query;
     // Phiên bản app (CARGO_PKG_VERSION), Rust đặt lúc khởi động.
     in property <string> app-version;
@@ -41,6 +43,20 @@ export component AppWindow inherits Window {
     callback close-window();
     // Lưu trạng thái cửa sổ rồi thoát, không hỏi Portal.busy (Hub tự cập nhật).
     callback save-and-quit();
+
+    // Xem chi tiết là đã đọc. Trang này có cả khi chưa đăng nhập (thông báo của Hub).
+    function open-notice(id: string, version: string) {
+        if (root.page != 5) {
+            root.page-before-notice = root.page;
+        }
+        Portal.notice-id = id;
+        Portal.notice-version = version;
+        root.page = 5;
+        Portal.mark-read(id, version);
+    }
+    public function close-notice() {
+        root.page = root.page-before-notice;
+    }
 
     // Đổi theme thì màu chuyển dần thay vì đổi nền đột ngột: Timer bước Theme.t về đích (~350ms; timer Windows thường 30-40ms/lần).
     // Không dùng `animate` + `changed`: không item nào vẽ đọc property đó nên Slint không
@@ -61,15 +77,16 @@ export component AppWindow inherits Window {
 
     // Rời trang Ứng dụng thì đóng chi tiết app (Trang chủ mở thẳng chi tiết khi sang trang 1).
     changed page => {
-        if (self.page != 1) {
+        // Xem thông báo xong còn quay lại chi tiết app đang mở.
+        if (self.page != 1 && self.page != 5) {
             Portal.detail-id = "";
         }
     }
 
     changed query => {
         Portal.detail-id = "";
-        // Gõ chữ ở Trang chủ thì sang Ứng dụng để thấy kết quả lọc.
-        if (self.query != "" && self.page == 0) {
+        // Gõ chữ ở Trang chủ hay chi tiết thông báo thì sang Ứng dụng để thấy kết quả lọc.
+        if (self.query != "" && (self.page == 0 || self.page == 5)) {
             self.page = 1;
         }
         Portal.search(self.query);
@@ -95,56 +112,20 @@ export component AppWindow inherits Window {
             toggle-maximize => { root.toggle-maximize(); }
             minimize => { root.minimize(); }
             close-window => { root.close-window(); }
+            show-notice(id, version) => { root.open-notice(id, version); }
         }
 
-        // Có bản Hub mới: một dải mỏng trên mọi trang, kể cả đăng nhập.
-        if !Portal.loading && Portal.hub-version != "": HorizontalLayout {
-            padding-left: 12px;
-            padding-right: 12px;
-            padding-bottom: 8px;
-
-            GlassPanel {
-                height: 42px;
-
-                HorizontalLayout {
-                    padding: 6px;
-                    padding-left: 16px;
-                    spacing: 12px;
-
-                    Text {
-                        text: "Có bản \{Portal.hub-version} của Hub";
-                        color: Theme.text;
-                        font-size: 13px;
-                        vertical-alignment: center;
-                        horizontal-stretch: 1;
-                        overflow: elide;
-                    }
-
-                    PillButton {
-                        compact: true;
-                        text: Portal.hub-updating ? "Đang tải…" : Portal.hub-portable ? "Tải bản mới" : "Cập nhật và mở lại";
-                        enabled: Portal.hub-portable || (!Portal.busy && !Admin.busy);
-                        clicked => {
-                            if (!Portal.hub-portable) {
-                                Portal.update-hub();
-                            } else if (!Platform.open-url("https://github.com/Glannt/PortableSoftwareHub/releases/latest")) {
-                                Portal.error = "Không mở được trình duyệt. Hãy vào github.com/Glannt/PortableSoftwareHub để tải bản mới.";
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Chưa đăng nhập (hoặc vé hết hạn): chỉ màn hình đăng nhập, không vào được trang nào.
+        // Chưa đăng nhập (hoặc vé hết hạn): chỉ màn hình đăng nhập, không vào được trang nào
+        // (trừ chi tiết thông báo).
         if Portal.loading: SyncPage { }
-        if !Portal.loading && !Portal.signed-in: SignInPage { }
+        if !Portal.loading && !Portal.signed-in && root.page != 5: SignInPage { }
 
-        if !Portal.loading && Portal.signed-in: HorizontalLayout {
+        if !Portal.loading && (Portal.signed-in || root.page == 5): HorizontalLayout {
+            padding-left: Portal.signed-in ? 0px : 12px;
             padding-right: 12px;
             padding-bottom: 12px;
 
-            NavRail {
+            if Portal.signed-in: NavRail {
                 page <=> root.page;
             }
 
@@ -156,7 +137,7 @@ export component AppWindow inherits Window {
                         alignment: start;
 
                         Text {
-                            text: root.page == 0 ? "Trang chủ" : root.page == 1 ? "Ứng dụng" : root.page == 2 ? "Cài đặt" : root.page == 3 ? "Giới thiệu" : "Quản trị";
+                            text: root.page == 0 ? "Trang chủ" : root.page == 1 ? "Ứng dụng" : root.page == 2 ? "Cài đặt" : root.page == 3 ? "Giới thiệu" : root.page == 4 ? "Quản trị" : "Thông báo";
                             color: Theme.text;
                             font-size: 24px;
                             font-weight: 600;
@@ -168,6 +149,7 @@ export component AppWindow inherits Window {
                         if root.page == 2: SettingsPage { }
                         if root.page == 3: AboutPage { version: root.app-version; }
                         if root.page == 4: AdminPage { }
+                        if root.page == 5: NotificationPage { back => { root.close-notice(); } }
                     }
                 }
             }

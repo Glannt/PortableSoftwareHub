@@ -50,6 +50,8 @@ pub struct ProductView {
     pub display_name: String,
     pub installed_version: Option<String>,
     pub latest_version: Option<String>,
+    /// Vé có quyền của sản phẩm này.
+    pub allowed: bool,
     pub can_install: bool,
     pub can_update: bool,
     pub can_open: bool,
@@ -75,6 +77,8 @@ pub struct PortalView {
     pub products: Vec<ProductView>,
     /// Bản Hub mới hơn bản đang chạy.
     pub hub_update: Option<HubUpdate>,
+    /// `view` để trống; lớp services điền bằng `sync_notifications`.
+    pub notifications: Vec<Notification>,
 }
 
 fn invalid(e: LicenseError) -> PortalError {
@@ -429,6 +433,7 @@ pub async fn view(
                 let allowed = permissions.iter().any(|x| x.product == p.id);
                 let installable = allowed && newest.is_some_and(|l| l.has_asset);
                 ProductView {
+                    allowed,
                     can_install: installed.is_none() && installable,
                     can_update: installable
                         && installed
@@ -612,12 +617,16 @@ pub async fn sync(
 pub mod admin;
 mod hub_update;
 mod install;
+mod notifications;
 use hub_update::is_hub;
 pub use hub_update::{clean_hub_staging, update_hub, HubUpdate};
 pub use install::{
     exe_from_command, exe_from_display_icon, fetch_manifest, install, installed_app, open,
     pick_asset, refresh_latest, uninstall, AppHost, InstalledApp, Latest, LatestCache, WindowsHost,
     INSTALL_DOWNLOAD_TIMEOUT, UNINSTALL_KEY,
+};
+pub use notifications::{
+    mark_notifications_read, sync_notifications, Notification, NotificationStatus,
 };
 
 #[cfg(test)]

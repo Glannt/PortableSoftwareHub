@@ -6,6 +6,19 @@ import { AppDetail } from "../components/app-detail.slint";
 
 export { ProductItem }
 
+// Một thông báo có bản cập nhật. `app` chỉ dùng id, tên và ảnh.
+export struct NotificationItem {
+    app: ProductItem,
+    hub: bool,
+    version: string,
+    installed: string,
+    time: string,
+    status: string,
+    read: bool,
+    // Còn cài được ngay: có nút cập nhật.
+    can-update: bool,
+}
+
 // Trạng thái portal; Rust (ui_bridge/apps.rs) đặt các property và xử lý callback.
 export global Portal {
     in property <bool> signed-in;
@@ -28,8 +41,16 @@ export global Portal {
     // Id sản phẩm đang xem chi tiết; rỗng thì hiện lưới.
     in-out property <string> detail-id;
     in property <bool> busy;
-    // Bản Hub mới; rỗng thì không có dải báo.
-    in property <string> hub-version;
+    // Mới nhất trước; gồm cả đã đọc.
+    in property <[NotificationItem]> notifications;
+    in property <int> unread-count;
+    // Chữ trong ô số trên chuông.
+    public pure function unread-badge() -> string {
+        return self.unread-count > 9 ? "9+" : self.unread-count;
+    }
+    // Thông báo đang mở ở trang chi tiết.
+    in-out property <string> notice-id;
+    in-out property <string> notice-version;
     // Hub chạy từ bản portable: nút chỉ mở trang tải.
     in property <bool> hub-portable;
     in property <bool> hub-updating;
@@ -46,6 +67,9 @@ export global Portal {
     callback refresh();
     callback logout();
     callback update-hub();
+    // Id sản phẩm, phiên bản.
+    callback mark-read(string, string);
+    callback mark-all-read();
     // Ô tìm kiếm đổi chữ.
     callback search(string);
 }
