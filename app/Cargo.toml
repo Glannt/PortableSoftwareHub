@@ -15,7 +15,7 @@ slint-build = "=1.19.1"
 winresource = "=0.1.34"
 
 [dependencies]
-slint = { version = "=1.19.1", default-features = false, features = ["compat-1-18", "std", "accessibility", "backend-winit", "renderer-skia", "renderer-software", "unstable-winit-030"] }
+slint = { version = "=1.19.1", default-features = false, features = ["compat-1-18", "std", "accessibility", "backend-winit", "renderer-skia", "renderer-software", "system-tray", "unstable-winit-030"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.8"
@@ -35,8 +35,8 @@ license-format = { git = "https://github.com/Glannt/portal-kit.git", tag = "lice
 ed25519-dalek = "3"
 base64 = "0.22"
 getrandom = "0.4"
-# Đọc icon của tệp chạy (Shell + GDI) để làm ảnh thẻ app; crate đã có sẵn trong cây phụ thuộc.
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+# Đọc icon của tệp chạy (Shell + GDI) để làm ảnh thẻ app; kiểm icon khay, một Hub mỗi phiên. Crate đã có sẵn trong cây phụ thuộc.
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 tempfile = "3"

@@ -4,6 +4,8 @@ import { GlassPanel } from "components/glass-panel.slint";
 import { TitleBar } from "components/title-bar.slint";
 import { NavRail } from "components/nav-rail.slint";
 import { Toast } from "components/toast.slint";
+import { CloseDialog } from "components/close-dialog.slint";
+import { HubTray } from "tray.slint";
 import { AppsPage, Portal, ProductItem, NotificationItem } from "pages/apps.slint";
 import { HomePage, HomeData } from "pages/home.slint";
 import { SettingsPage, SettingsData, GrantRow } from "pages/settings.slint";
@@ -13,7 +15,7 @@ import { SignInPage } from "pages/sign-in.slint";
 import { SyncPage } from "pages/sync.slint";
 import { AdminPage, Admin, AccountRow, PermRow, ProductRow } from "pages/admin.slint";
 
-export { Theme, Portal, ProductItem, NotificationItem, HomeData, SettingsData, GrantRow, Admin, AccountRow, PermRow, ProductRow }
+export { HubTray, Theme, Portal, ProductItem, NotificationItem, HomeData, SettingsData, GrantRow, Admin, AccountRow, PermRow, ProductRow }
 
 // Vùng mép để đổi kích thước. `direction` theo thứ tự winit ResizeDirection:
 // 0 East, 1 North, 2 NorthEast, 3 NorthWest, 4 South, 5 SouthEast, 6 SouthWest, 7 West.
@@ -41,6 +43,17 @@ export component AppWindow inherits Window {
     callback toggle-maximize();
     callback minimize();
     callback close-window();
+    // Đang ẩn dưới khay: không làm mới, không đếm giờ. Rust đặt.
+    in property <bool> hidden;
+    // Đang hỏi khi đóng cửa sổ; `can-hide`: có icon ở khay để thu xuống.
+    in-out property <bool> closing;
+    in property <bool> can-hide;
+    callback close-chosen(int);
+    // Hiện lại, bỏ thu nhỏ và đưa lên trước (icon khay, mở Hub lần nữa).
+    callback bring-to-front();
+    // Vừa hiện lại từ khay.
+    callback shown();
+    callback quit-from-tray();
     // Lưu trạng thái cửa sổ rồi thoát, không hỏi Portal.busy (Hub tự cập nhật).
     callback save-and-quit();
 
@@ -156,9 +169,27 @@ export component AppWindow inherits Window {
         }
     }
 
+    if root.closing: CloseDialog {
+        can-hide: root.can-hide;
+        cancelled => { root.closing = false; }
+        chosen(action, remember) => {
+            if (remember && !SettingsData.save-close-action(action)) {
+                Portal.error = "Không lưu được lựa chọn khi đóng cửa sổ.";
+                // Thoát luôn thì không ai thấy lỗi; còn ẩn thì lỗi chờ tới lúc hiện lại.
+                if (action == 2) {
+                    root.closing = false;
+                    return;
+                }
+            }
+            root.close-chosen(action);
+        }
+    }
+
     // Toast lỗi: giữa, cách đáy 2.5rem, trên mọi trang.
     if Portal.error != "": Toast {
         text: Portal.error;
+        // Lỗi xảy ra lúc ẩn dưới khay phải còn đó khi mở lại.
+        paused: root.hidden;
         x: (root.width - self.width) / 2;
         y: root.height - self.height - 2.5rem;
         dismissed => { Portal.error = ""; }

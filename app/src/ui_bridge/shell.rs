@@ -1,9 +1,12 @@
-//! Khung cửa sổ: theme, đặt vị trí lúc mở, kéo / đổi kích thước, lưu `window.toml` lúc đóng.
+//! Khung cửa sổ: theme, đặt vị trí lúc mở, kéo / đổi kích thước, lưu `window.toml` lúc đóng,
+//! thu xuống khay và hiện lại.
 
+use super::settings::close_action;
 use crate::{
-    config::ThemeMode,
+    config::{CloseAction, ThemeMode},
+    infrastructure::{single_instance::ShowSignal, tray},
     window_state::{self, MonitorRect, WindowState},
-    AppWindow, Portal, Theme,
+    AppWindow, HubTray, Portal, SettingsData, Theme,
 };
 use slint::winit_030::winit::{
     event::WindowEvent,
@@ -11,9 +14,17 @@ use slint::winit_030::winit::{
     platform::windows::{BackdropType, CornerPreference, WindowExtWindows},
     window::{ResizeDirection, Theme as WinitTheme, Window as WinitWindow},
 };
+// shortcut: API riêng của Slint, bản ghim `=1.19.1` nên không tự đổi; Slint chưa có API công khai để đóng
+// mọi popup từ Rust. Nâng Slint thì kiểm lại.
+use slint::private_unstable_api::re_exports::WindowInner;
 use slint::winit_030::{EventResult, WinitWindowAccessor};
 use slint::{CloseRequestResponse, ComponentHandle, PhysicalPosition, PhysicalSize};
-use std::{cell::Cell, path::PathBuf, rc::Rc, time::Duration};
+use std::{
+    cell::Cell,
+    path::{Path, PathBuf},
+    rc::Rc,
+    time::Duration,
+};
 
 /// Cùng thứ tự với `ResizeEdge.direction` trong `app.slint`.
 const RESIZE_DIRECTIONS: [ResizeDirection; 8] = [
@@ -36,8 +47,34 @@ const FALLBACK_MONITOR: MonitorRect = MonitorRect {
     scale: 1.0,
 };
 
+/// Bước tiếp theo khi người dùng muốn đóng Hub.
+#[derive(Debug, PartialEq, Eq)]
+enum CloseStep {
+    Ask,
+    Hide,
+    Quit,
+    /// Thoát lúc portal đang chạy sẽ giết installer giữa chừng (kill_on_drop) nên chặn lại.
+    Busy,
+}
+
+/// `tray`: icon khay đang hiện. Không có icon thì không bao giờ ẩn: người dùng sẽ mất Hub.
+fn close_step(action: CloseAction, busy: bool, tray: bool) -> CloseStep {
+    match action {
+        CloseAction::Tray if tray => CloseStep::Hide,
+        CloseAction::Quit if busy => CloseStep::Busy,
+        CloseAction::Quit => CloseStep::Quit,
+        CloseAction::Ask | CloseAction::Tray => CloseStep::Ask,
+    }
+}
+
 /// Gắn khung cửa sổ vào `window`. Cửa sổ được hiện sau khi đã đặt vị trí, trong event loop.
-pub fn wire(window: &AppWindow, theme: ThemeMode, state_path: PathBuf) {
+/// `tray_present`: icon khay đang hiện hay không, hỏi lại mỗi lần đóng.
+pub fn wire(
+    window: &AppWindow,
+    theme: ThemeMode,
+    state_path: PathBuf,
+    tray_present: impl Fn() -> bool + 'static,
+) {
     let theme_global = window.global::<Theme>();
     theme_global.set_mode(match theme {
         ThemeMode::System => 0,
@@ -93,55 +130,119 @@ pub fn wire(window: &AppWindow, theme: ThemeMode, state_path: PathBuf) {
         }
     });
 
-    let save_and_quit: Rc<dyn Fn()> = {
-        let weak = window.as_weak();
+    let save_state: Rc<dyn Fn(&AppWindow)> = {
         let last_normal = last_normal.clone();
         let state_path = state_path.clone();
-        Rc::new(move || {
-            if let Some(app) = weak.upgrade() {
-                let w = app.window();
-                let normal = last_normal.get().unwrap_or(WindowState {
-                    width: w.size().width,
-                    height: w.size().height,
-                    x: w.position().x,
-                    y: w.position().y,
-                    maximized: false,
-                });
-                let state = WindowState {
-                    maximized: w.is_maximized(),
-                    ..normal
-                };
-                if let Err(error) = window_state::save(&state_path, &state) {
-                    tracing::warn!(%error, "saving window state failed");
-                }
+        Rc::new(move |app| {
+            // Đã lưu lúc thu xuống khay.
+            if app.get_hidden() {
+                return;
             }
-            let _ = slint::quit_event_loop();
+            let w = app.window();
+            let normal = last_normal.get().unwrap_or(WindowState {
+                width: w.size().width,
+                height: w.size().height,
+                x: w.position().x,
+                y: w.position().y,
+                maximized: false,
+            });
+            let state = WindowState {
+                maximized: w.is_maximized(),
+                ..normal
+            };
+            if let Err(error) = window_state::save(&state_path, &state) {
+                tracing::warn!(%error, "saving window state failed");
+            }
         })
     };
     window.on_save_and_quit({
-        let save_and_quit = save_and_quit.clone();
-        move || save_and_quit()
-    });
-    // Thoát lúc portal đang chạy sẽ giết installer giữa chừng (kill_on_drop) nên chặn lại.
-    let try_quit: Rc<dyn Fn() -> CloseRequestResponse> = {
-        let weak = window.as_weak();
-        Rc::new(move || {
+        let (weak, save_state) = (window.as_weak(), save_state.clone());
+        move || {
             if let Some(app) = weak.upgrade() {
-                let portal = app.global::<Portal>();
-                if portal.get_busy() {
+                save_state(&app);
+            }
+            let _ = slint::quit_event_loop();
+        }
+    });
+
+    window.on_bring_to_front({
+        let (weak, state_path) = (window.as_weak(), state_path.clone());
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let was_hidden = app.get_hidden();
+            if was_hidden {
+                show(&app);
+                app.set_hidden(false);
+            }
+            app.window().set_minimized(false);
+            // Slint bỏ qua lệnh trên nếu nó chưa biết Windows đã thu nhỏ cửa sổ.
+            app.window().with_winit_window(|w| w.set_minimized(false));
+            if was_hidden {
+                keep_on_a_monitor(&app, &state_path);
+            }
+            app.window().with_winit_window(|w| w.focus_window());
+            if was_hidden {
+                app.invoke_shown();
+            }
+        }
+    });
+
+    let close: Rc<dyn Fn(CloseAction)> = {
+        let weak = window.as_weak();
+        Rc::new(move |action| {
+            let Some(app) = weak.upgrade() else { return };
+            let portal = app.global::<Portal>();
+            let tray = tray_present();
+            let step = close_step(action, portal.get_busy(), tray);
+            // Popup nằm trên hộp thoại và giữ bàn phím.
+            WindowInner::from_pub(app.window()).close_all_popups();
+            app.set_can_hide(tray);
+            app.set_closing(step == CloseStep::Ask);
+            match step {
+                CloseStep::Hide => {
+                    save_state(&app);
+                    app.window().with_winit_window(remember_minimized);
+                    if let Err(error) = app.hide() {
+                        tracing::warn!(%error, "hiding main window failed");
+                        return;
+                    }
+                    app.set_hidden(true);
+                }
+                CloseStep::Quit => app.invoke_save_and_quit(),
+                // Hỏi hay báo thì cửa sổ phải đang hiện (lệnh thoát từ khay).
+                CloseStep::Ask => app.invoke_bring_to_front(),
+                CloseStep::Busy => {
                     portal.set_error("Đang xử lý, hãy chờ xong rồi đóng.".into());
-                    return CloseRequestResponse::KeepWindowShown;
+                    app.invoke_bring_to_front();
                 }
             }
-            save_and_quit();
-            CloseRequestResponse::HideWindow
         })
     };
-    let on_close = try_quit.clone();
-    window.on_close_window(move || {
-        on_close();
+    // Nút X và Alt+F4: theo lựa chọn đã lưu.
+    let on_close: Rc<dyn Fn()> = {
+        let (weak, close) = (window.as_weak(), close.clone());
+        Rc::new(move || {
+            if let Some(app) = weak.upgrade() {
+                close(close_action(
+                    app.global::<SettingsData>().get_close_action(),
+                ));
+            }
+        })
+    };
+    window.on_close_chosen({
+        let close = close.clone();
+        move |action| close(close_action(action))
     });
-    window.window().on_close_requested(move || try_quit());
+    window.on_quit_from_tray(move || close(CloseAction::Quit));
+    window.on_close_window({
+        let on_close = on_close.clone();
+        move || on_close()
+    });
+    window.window().on_close_requested(move || {
+        on_close();
+        // Ẩn hay thoát đã do `close` làm.
+        CloseRequestResponse::KeepWindowShown
+    });
 
     let weak = window.as_weak();
     let spawned = slint::spawn_local(async move {
@@ -155,25 +256,14 @@ pub fn wire(window: &AppWindow, theme: ThemeMode, state_path: PathBuf) {
             }
         };
 
-        let monitors: Vec<MonitorRect> = winit_window
-            .available_monitors()
-            .map(monitor_rect)
-            .collect();
-        let primary = winit_window
-            .primary_monitor()
-            .map(monitor_rect)
-            .or_else(|| monitors.first().copied())
-            .unwrap_or(FALLBACK_MONITOR);
-        let placed = window_state::place(window_state::load(&state_path), &monitors, primary);
+        let placed = place_on_monitors(&winit_window, window_state::load(&state_path));
         last_normal.set(Some(WindowState {
             maximized: false,
             ..placed
         }));
 
         let w = app.window();
-        w.set_size(PhysicalSize::new(placed.width, placed.height));
-        w.set_position(PhysicalPosition::new(placed.x, placed.y));
-        w.set_maximized(placed.maximized);
+        apply_placement(w, &placed);
         if mica {
             // Mica Alt: Windows chỉ lấy mẫu hình nền một lần, nhẹ hơn Acrylic (làm mờ liên tục).
             winit_window.set_system_backdrop(BackdropType::TabbedWindow);
@@ -214,6 +304,111 @@ pub fn wire(window: &AppWindow, theme: ThemeMode, state_path: PathBuf) {
     }
 }
 
+fn place_on_monitors(w: &WinitWindow, saved: Option<WindowState>) -> WindowState {
+    let monitors: Vec<MonitorRect> = w.available_monitors().map(monitor_rect).collect();
+    let primary = w
+        .primary_monitor()
+        .map(monitor_rect)
+        .or_else(|| monitors.first().copied())
+        .unwrap_or(FALLBACK_MONITOR);
+    window_state::place(saved, &monitors, primary)
+}
+
+/// winit không biết cửa sổ bị thu nhỏ bằng thanh tác vụ hay Win+D. Ẩn lúc đó thì nó ghi đè kiểu cửa sổ
+/// và cửa sổ kẹt ngoài màn hình; gọi lại `set_minimized` để nó cập nhật theo Windows.
+fn remember_minimized(w: &WinitWindow) {
+    if w.is_minimized() == Some(true) {
+        w.set_minimized(true);
+    }
+}
+
+fn apply_placement(w: &slint::Window, placed: &WindowState) {
+    // Đang phóng to thì đổi cỡ không có tác dụng, và Slint bỏ qua lệnh phóng to thứ hai.
+    w.set_maximized(false);
+    w.set_size(PhysicalSize::new(placed.width, placed.height));
+    w.set_position(PhysicalPosition::new(placed.x, placed.y));
+    w.set_maximized(placed.maximized);
+}
+
+/// Cửa sổ vừa hiện vẫn ở chỗ cũ; chỉ đặt lại khi màn hình của nó đã rút hoặc đổi cỡ trong lúc ẩn, hay
+/// khi nó nằm ngoài mọi màn hình.
+fn keep_on_a_monitor(app: &AppWindow, state_path: &Path) {
+    let saved = window_state::load(state_path);
+    let placed = app.window().with_winit_window(|w| {
+        let placed = place_on_monitors(w, saved);
+        let changed = saved.is_some_and(|saved| saved != placed);
+        (changed || !is_reachable(w)).then_some(placed)
+    });
+    if let Some(placed) = placed.flatten() {
+        apply_placement(app.window(), &placed);
+    }
+}
+
+fn is_reachable(w: &WinitWindow) -> bool {
+    let monitors: Vec<MonitorRect> = w.available_monitors().map(monitor_rect).collect();
+    current_rect(w).is_some_and(|rect| window_state::is_reachable(&rect, &monitors))
+}
+
+/// Tạo icon khay, sống tới khi giá trị trả về bị hủy. Không tạo được thì Hub vẫn chạy, chỉ là
+/// không thu xuống khay được.
+pub fn tray(window: &AppWindow) -> Option<HubTray> {
+    let created = HubTray::new().and_then(|tray| {
+        // shortcut: chọn màu lúc khởi động; đổi màu thanh tác vụ thì mở lại Hub mới đúng.
+        tray.set_picture(tray_picture(tray::taskbar_is_light()));
+        wire_tray(&tray, window);
+        tray.show()?;
+        Ok(tray)
+    });
+    created
+        .inspect_err(|error| tracing::warn!(%error, "creating tray icon failed"))
+        .ok()
+}
+
+pub fn wire_tray(tray: &HubTray, window: &AppWindow) {
+    let weak = window.as_weak();
+    tray.on_open(move || {
+        if let Some(app) = weak.upgrade() {
+            app.invoke_bring_to_front();
+        }
+    });
+    let weak = window.as_weak();
+    tray.on_quit(move || {
+        if let Some(app) = weak.upgrade() {
+            app.invoke_quit_from_tray();
+        }
+    });
+}
+
+/// Logo đen cho thanh tác vụ sáng, trắng cho tối. Đặt cỡ 32 px ngay trong SVG: không có thì Slint vẽ
+/// theo viewBox (650 px) rồi Windows thu nhỏ, icon bị vỡ.
+fn tray_picture(light_taskbar: bool) -> slint::Image {
+    let svg = if light_taskbar {
+        include_str!("../../ui/icons/app.svg")
+    } else {
+        include_str!("../../ui/icons/app-dark.svg")
+    };
+    let sized = svg.replacen("<svg ", r#"<svg width="32" height="32" "#, 1);
+    slint::Image::load_from_svg_data(sized.as_bytes()).unwrap_or_default()
+}
+
+/// Mở Hub lần nữa thì Hub này hiện lên. Luồng riêng vì chờ event của Windows là lời gọi chặn.
+pub fn show_on_next_launch(window: &AppWindow, signal: ShowSignal) -> std::io::Result<()> {
+    let weak = window.as_weak();
+    std::thread::Builder::new()
+        .name("next-launch".into())
+        .spawn(move || {
+            while signal.wait() {
+                if weak
+                    .upgrade_in_event_loop(|app| app.invoke_bring_to_front())
+                    .is_err()
+                {
+                    return;
+                }
+            }
+        })?;
+    Ok(())
+}
+
 /// Mica cần Windows 11 22H2 (build 22621); bản cũ hơn thì cửa sổ dùng nền đặc.
 fn windows_draws_mica() -> bool {
     use winreg::{enums::HKEY_LOCAL_MACHINE, RegKey};
@@ -251,6 +446,10 @@ fn normal_rect(w: &WinitWindow) -> Option<WindowState> {
     if w.is_maximized() || w.is_minimized() == Some(true) {
         return None;
     }
+    current_rect(w)
+}
+
+fn current_rect(w: &WinitWindow) -> Option<WindowState> {
     let size = w.inner_size();
     let pos = w.outer_position().ok()?;
     (size.width > 0 && size.height > 0).then_some(WindowState {
@@ -271,5 +470,44 @@ fn monitor_rect(m: MonitorHandle) -> MonitorRect {
         width: m.size().width,
         height: m.size().height,
         scale: m.scale_factor(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn close_step_follows_the_choice_the_portal_and_the_tray() {
+        use CloseAction::*;
+        for (action, busy, tray, step) in [
+            (Ask, false, true, CloseStep::Ask),
+            (Ask, true, true, CloseStep::Ask),
+            (Tray, false, true, CloseStep::Hide),
+            (Tray, true, true, CloseStep::Hide),
+            (Tray, false, false, CloseStep::Ask),
+            (Tray, true, false, CloseStep::Ask),
+            (Quit, false, true, CloseStep::Quit),
+            (Quit, false, false, CloseStep::Quit),
+            (Quit, true, true, CloseStep::Busy),
+        ] {
+            assert_eq!(
+                close_step(action, busy, tray),
+                step,
+                "{action:?} {busy} {tray}"
+            );
+        }
+    }
+
+    #[test]
+    fn tray_picture_is_small_and_matches_the_taskbar() {
+        for (light, colour) in [(true, 0), (false, 255)] {
+            let pixels = tray_picture(light).to_rgba8().expect("vẽ được SVG");
+            assert_eq!((pixels.width(), pixels.height()), (32, 32));
+            assert!(pixels
+                .as_slice()
+                .iter()
+                .any(|p| p.a == 255 && p.r == colour));
+        }
     }
 }

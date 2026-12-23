@@ -13,5 +13,6 @@
 | [0010](0010-portal-worker-https.md) | PSH gọi HTTPS tới Worker cấp phép và tải tài liệu ký | Accepted |
 | [0011](0011-slint-ui.md) | Chuyển giao diện từ Tauri + Vue sang Slint | Proposed |
 | [0012](0012-hub-self-update.md) | Hub tự cập nhật qua danh mục ký | Accepted |
+| [0013](0013-tray-and-process-lifetime.md) | Icon khay, hỏi khi đóng, một Hub mỗi phiên | Accepted |
 
 Quy ước: mỗi ADR ghi Context → Decision → Consequences → Alternatives. ADR mới chỉ được tạo khi quyết định khó đảo ngược; thông số cấu hình (O01–O10) không cần ADR.

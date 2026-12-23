@@ -37,7 +37,7 @@ Phiên bản đọc từ `app/Cargo.toml`, không nhập lại ở đâu. Script
 
 - Cài cho riêng người dùng vào `%LOCALAPPDATA%\Programs\PortableSoftwareHub`, không cần quyền admin. Nâng cấp thì ghi vào đúng thư mục đã cài trước đó. Tạo shortcut Start Menu và Desktop, có mục trong Settings > Apps.
 - Nâng cấp: chạy bộ cài mới đè lên bản cũ. Shortcut Desktop đã xóa sẽ không bị tạo lại.
-- Hub (bản đã cài) đang chạy: bộ cài và trình gỡ yêu cầu đóng Hub, không tự tắt Hub. Thông báo hiện sau khoảng 5 giây, vì bộ cài thử lại trước để không nhầm với phần mềm diệt virus đang quét tệp.
+- Hub (bản đã cài) đang chạy: bộ cài và trình gỡ yêu cầu thoát Hub (kể cả khi Hub đang ẩn ở khay hệ thống), không tự tắt Hub. Thông báo hiện sau khoảng 5 giây, vì bộ cài thử lại trước để không nhầm với phần mềm diệt virus đang quét tệp.
 - Cài im lặng: `<setup>.exe /S`; gỡ im lặng: `uninstall.exe /S`. Mã thoát của bộ cài: `0` là xong, `2` là từ chối hoặc lỗi (ví dụ Hub đang chạy). `uninstall.exe /S` tự chuyển sang tiến trình khác nên mã thoát không phản ánh kết quả; hãy kiểm tra khóa `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\PortableSoftwareHub` đã mất.
 - Gỡ cài đặt luôn giữ dữ liệu trong `%APPDATA%\PortableSoftwareHub` và `%USERPROFILE%\PortableHub` (thư mục sau có khóa phát hành riêng).
 - Bộ cài chưa ký số nên SmartScreen có thể cảnh báo: chọn **More info > Run anyway** (**Thông tin thêm > Vẫn chạy**). Ghi bước này vào GitHub Release note.

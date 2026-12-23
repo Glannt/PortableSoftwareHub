@@ -105,6 +105,11 @@ Events đã emit: `scan://progress`, `scan://completed`, `scan://cancelled`, `sc
 - Tự cập nhật tắt cho tới khi danh mục có mục `portable-software-hub` (thêm lúc nào: `RELEASE-PROCESS.md` §4).
 - Phần `/RELAUNCH` của bộ cài chỉ được kiểm bằng `scripts/test-installer.ps1` trên CI. Chưa thử trọn vòng tải, thoát, cài, mở lại với một release thật.
 
+## 6a-2. Icon khay và hỏi khi đóng (ADR-0013) — `IN_REVIEW`
+
+- Code: `ui/tray.slint`, `ui/components/close-dialog.slint`, `ui_bridge/shell.rs` (`close_step`), `infrastructure/tray.rs`, `infrastructure/single_instance.rs`, mục "Khi đóng cửa sổ" ở trang Cài đặt.
+- Icon khay thật, đưa cửa sổ lên trước, Explorer khởi động lại và RAM lúc ẩn chưa có test tự động: phải thử tay trên Windows.
+
 ## 6b. Portal first-party (CR-020: PSH-100, PSH-101) — `IN_REVIEW`
 
 > Cập nhật 2026-12-15, nhánh `feature/portal-first-party` (PR #1). ADR-0010 Accepted.
