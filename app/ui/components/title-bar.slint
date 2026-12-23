@@ -1,6 +1,8 @@
 import { Theme } from "../theme.slint";
 import { IconButton, PillButton } from "button.slint";
 import { SearchBox } from "search-box.slint";
+import { PopupPanel } from "popup-panel.slint";
+import { NotificationBell } from "notification-bell.slint";
 import { Portal } from "../pages/apps.slint";
 import { HomeData } from "../pages/home.slint";
 
@@ -12,6 +14,8 @@ export component TitleBar inherits Rectangle {
     callback toggle-maximize();
     callback minimize();
     callback close-window();
+    // Id sản phẩm, phiên bản.
+    callback show-notice(string, string);
 
     height: 48px;
 
@@ -32,7 +36,7 @@ export component TitleBar inherits Rectangle {
 
         HorizontalLayout {
             spacing: 10px;
-            width: 240px;
+            width: 280px;
 
             Image {
                 source: Theme.dark ? @image-url("../icons/app-dark.svg") : @image-url("../icons/app.svg");
@@ -60,7 +64,7 @@ export component TitleBar inherits Rectangle {
 
         HorizontalLayout {
             alignment: end;
-            width: 240px;
+            width: 280px;
 
             // Làm mới cả tình trạng backend và danh sách app; icon xoay trong lúc portal đang chạy.
             IconButton {
@@ -87,6 +91,13 @@ export component TitleBar inherits Rectangle {
                 }
             }
 
+            NotificationBell {
+                visible: !Portal.loading;
+                height: 48px;
+                border-radius: 0;
+                show-notice(id, version) => { root.show-notice(id, version); }
+            }
+
             if Portal.signed-in && !Portal.loading: IconButton {
                 y: (root.height - self.height) / 2;
                 width: 36px;
@@ -101,22 +112,7 @@ export component TitleBar inherits Rectangle {
                     y: 40px;
                     width: 280px;
 
-                    panel := Rectangle {
-                        // Mở ra: phóng từ 92% lên 100% và hiện dần, neo ở góc trên phải.
-                        property <bool> open;
-                        // Bật sau khung đầu: gán trong `init` thì giá trị đầu không bao giờ được vẽ, không có hiệu ứng.
-                        Timer { interval: 16ms; running: !panel.open; triggered => { panel.open = true; } }
-                        opacity: self.open ? 1 : 0;
-                        transform-scale: self.open ? 1 : 0.92;
-                        transform-origin: { x: self.width, y: 0 };
-                        animate opacity, transform-scale { duration: 160ms; easing: ease-out; }
-                        background: Theme.glass-fill-opaque;
-                        border-radius: 12px;
-                        border-width: 1px;
-                        border-color: Theme.glass-border;
-                        drop-shadow-blur: 16px;
-                        drop-shadow-color: #00000033;
-
+                    PopupPanel {
                         VerticalLayout {
                             padding: 16px;
                             spacing: 8px;

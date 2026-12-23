@@ -1,6 +1,13 @@
 //! Logic hiển thị thuần cho giao diện: nút nào hiện, câu lỗi, lọc tìm kiếm, chữ viết tắt.
 
-use crate::application::portal::ProductView;
+use crate::{
+    application::{
+        portal::{Notification, NotificationStatus, ProductView},
+        storage::{Action, MovePreview, RootPreview},
+    },
+    error::AppErrorDto,
+};
+use std::path::{Path, PathBuf};
 
 /// Các nguyên âm có dấu (chữ thường, dựng sẵn) theo chữ gốc.
 const FOLD_TABLE: [(char, &str); 6] = [
@@ -61,8 +68,116 @@ pub fn error_message(code: &str) -> String {
         "PORTAL_SERVER_OUTDATED" => {
             "Máy chủ cấp phép chưa được cập nhật nên chưa quản trị được ở Hub. Hãy cập nhật Worker (portal-kit) rồi thử lại.".into()
         }
+        "E-STO-002" => "Ổ đĩa đích không đủ chỗ trống.".into(),
+        "E-STO-003" => "Không dùng được đường dẫn này. Hãy chọn một thư mục trên ổ đĩa trong máy.".into(),
+        "E-STO-004" => "Chỉ chuyển được sang ổ đĩa gắn cố định trong máy và đang có mặt, không dùng ổ mạng hay ổ USB.".into(),
+        "E-STO-005" => "Không đặt được ở đây: đây là thư mục của Windows, của người dùng hoặc của chính Hub. Hãy chọn thư mục khác.".into(),
+        "E-STO-006" => "Các thư mục lưu trữ không được trùng hay nằm trong nhau. Hãy chọn thư mục khác.".into(),
+        "E-STO-007" => "Thư mục đích đã có tệp. Hub không ghi đè hay trộn tệp, hãy chọn thư mục khác.".into(),
+        "E-STO-008" => "Không ghi được vào thư mục đã chọn.".into(),
+        "E-STO-009" => "Đây là liên kết (junction hoặc symlink) nên Hub không chuyển, để không đụng nhầm tệp ở nơi khác.".into(),
+        "E-STO-010" => "Có app đang chạy từ thư mục cần chuyển. Hãy đóng nó rồi thử lại.".into(),
+        "E-STO-011" => "Đường dẫn mới quá dài với bộ cài và các app. Hãy chọn thư mục gần gốc ổ đĩa hơn.".into(),
+        "E-STO-012" => "Có lỗi giữa chừng, có thể do một tệp đang được mở. Thư mục và cài đặt vẫn như cũ. Hãy đóng các app rồi thử lại.".into(),
+        "E-STO-013" => "Lần chuyển thư mục trước chưa dọn xong. Đừng xóa hay sửa các thư mục lưu trữ. Hãy đóng các app, cắm lại ổ đĩa nếu nó đang vắng, rồi thử lại.".into(),
+        "E-STO-014" => "Thư mục đã ở đúng chỗ này rồi.".into(),
+        "E-STO-015" => "Lần chuyển thư mục trước chưa xong vì có tệp mới ở thư mục dưới đây, và Hub không trộn hai bản. Hãy dời thư mục đó sang nơi khác, đừng xóa, rồi thử lại.".into(),
+        "E-STO-016" => "Không đọc được ghi chép (move-journal.json) của lần chuyển thư mục trước nên Hub chưa đổi gì. Trước hết hãy thử lại. Nếu vẫn lỗi, tìm ở cả chỗ cũ lẫn chỗ mới các thư mục có đuôi .psh-moving hoặc .psh-new và đừng xóa: đó có thể là bản duy nhất. Chuyển từng thư mục về đúng đường dẫn của nó trong trang Cài đặt; có cả hai thì dùng bản .psh-moving. Nếu ở đó đã có thư mục cùng tên thì giữ cả hai, đừng gộp hay thay thế. Sau cùng mới đổi tên tệp move-journal.json.".into(),
+        "E-STO-017" => "Tệp này chỉ nằm trên đám mây (như OneDrive). Hãy tải nó về máy rồi thử lại.".into(),
+        "E-STO-018" => "Đã đổi sang thư mục mới nhưng không thấy tệp ở đó, có thể vì ổ đĩa mới vừa bị rút. Hãy giữ nguyên các thư mục dưới đây, đó là bản còn lại. Cắm lại ổ đĩa rồi mở lại Hub để Hub làm nốt.".into(),
         _ => format!("Đã có lỗi ({code}). Hãy thử lại."),
     }
+}
+
+/// `error_message`, kèm thư mục, tệp hay app gây ra lỗi khi chuyển thư mục lưu trữ.
+pub fn storage_error(e: &AppErrorDto) -> String {
+    let item = e
+        .details
+        .as_ref()
+        .and_then(|d| d["item"].as_str())
+        .filter(|item| !item.is_empty());
+    let text = error_message(&e.code);
+    match item {
+        Some(item) => format!("{text}\n\n{item}"),
+        None => text,
+    }
+}
+
+/// Tách đường dẫn để phần cuối (chỗ các đường dẫn khác nhau) luôn hiện, phần đầu thì rút gọn được.
+pub fn split_path(path: &Path) -> (String, String) {
+    const LONGEST_TAIL: usize = 60;
+    let full = path.display().to_string();
+    let cut = |parts: usize| {
+        let tail = full.rmatch_indices('\\').nth(parts - 1).map(|(at, _)| at);
+        tail.filter(|&at| full[at..].chars().count() <= LONGEST_TAIL)
+    };
+    match cut(2).or_else(|| cut(1)) {
+        Some(at) => (full[..at].into(), full[at..].into()),
+        None => (full, String::new()),
+    }
+}
+
+/// Việc sẽ làm với một thư mục lưu trữ.
+pub fn move_note(root: &RootPreview) -> String {
+    match root.action {
+        Action::Unchanged => "Không đổi".into(),
+        Action::Stay => "Chỉ đổi cài đặt, tệp cũ ở nguyên chỗ cũ".into(),
+        Action::Empty => "Đang trống, chỉ đổi cài đặt".into(),
+        Action::Logs => "Tệp cũ chuyển ở lần mở Hub sau".into(),
+        Action::Move { .. } => format!("{} tệp, {}", root.files, format_size(root.bytes)),
+    }
+}
+
+pub fn move_summary(preview: &MovePreview) -> String {
+    let files: usize = preview.roots.iter().map(|r| r.files).sum();
+    let bytes = preview.roots.iter().map(|r| r.bytes).sum();
+    format!(
+        "Chuyển {files} tệp, {}. Ổ đích còn trống {}.",
+        format_size(bytes),
+        format_size(preview.free)
+    )
+}
+
+/// Điều người dùng cần biết, cả trước lẫn sau khi chuyển.
+pub fn move_warnings(preview: &MovePreview) -> String {
+    let link = preview.leaves_link.then_some(
+        "Chỗ cũ của thư mục Ứng dụng là một liên kết sang chỗ mới, để app đã cài vẫn chạy. Đừng xóa liên kết đó. Các app chỉ mở được khi ổ đĩa mới có mặt.",
+    );
+    let restart = preview
+        .needs_restart
+        .then_some("Nhật ký dùng chỗ mới sau khi bạn thoát và mở lại Hub.");
+    let lines: Vec<&str> = [link, restart].into_iter().flatten().collect();
+    lines.join("\n")
+}
+
+/// Các bản cũ Hub không xóa hết được.
+pub fn leftovers(left: &[PathBuf]) -> Option<String> {
+    let paths: Vec<String> = left.iter().map(|p| p.display().to_string()).collect();
+    (!paths.is_empty()).then(|| {
+        format!(
+            "Các thư mục cũ dưới đây còn tệp mà Hub không xóa. Hãy xem lại, tệp nào không cần thì tự xóa:\n{}",
+            paths.join("\n")
+        )
+    })
+}
+
+/// `1,2 GB`: một chữ số lẻ, dấu phẩy thập phân, đơn vị 1024 như Explorer.
+pub fn format_size(bytes: u64) -> String {
+    let mut size = bytes as f64;
+    let mut unit = "B";
+    for next in ["KB", "MB", "GB", "TB"] {
+        if size < 1024.0 {
+            break;
+        }
+        size /= 1024.0;
+        unit = next;
+    }
+    let text = if unit == "B" {
+        format!("{size}")
+    } else {
+        format!("{size:.1}").replace('.', ",")
+    };
+    format!("{text} {unit}")
 }
 
 /// Chữ thường, bỏ dấu tiếng Việt, đ → d.
@@ -117,14 +232,34 @@ pub fn tile_hue(id: &str) -> i32 {
 
 /// `dd/MM/yyyy HH:mm` theo giờ máy; không đọc được thì trả nguyên chuỗi.
 pub fn format_expiry(iso: &str) -> String {
-    chrono::DateTime::parse_from_rfc3339(iso).map_or_else(
-        |_| iso.to_string(),
-        |t| {
-            t.with_timezone(&chrono::Local)
-                .format("%d/%m/%Y %H:%M")
-                .to_string()
-        },
-    )
+    chrono::DateTime::parse_from_rfc3339(iso)
+        .map_or_else(|_| iso.to_string(), |t| format_time(t.to_utc()))
+}
+
+/// `dd/MM/yyyy HH:mm` theo giờ máy.
+pub fn format_time(time: chrono::DateTime<chrono::Utc>) -> String {
+    time.with_timezone(&chrono::Local)
+        .format("%d/%m/%Y %H:%M")
+        .to_string()
+}
+
+pub fn notification_status(status: NotificationStatus) -> &'static str {
+    match status {
+        NotificationStatus::Available => "Có thể cập nhật",
+        NotificationStatus::Installed => "Đã cài",
+        NotificationStatus::Superseded => "Đã có bản mới hơn",
+        NotificationStatus::NotInstalled => "Chưa cài",
+        NotificationStatus::Unknown => "Chưa kiểm tra được",
+    }
+}
+
+/// Bản đang cài; app đã gỡ thì nói bản có lúc nhận thông báo.
+pub fn notification_installed(n: &Notification) -> String {
+    match (&n.installed, &n.from_version) {
+        (Some(version), _) => version.clone(),
+        (None, Some(before)) => format!("Chưa cài (trước đó {before})"),
+        (None, None) => "Chưa cài".into(),
+    }
 }
 
 #[cfg(test)]
@@ -137,6 +272,7 @@ mod tests {
             display_name: name.into(),
             installed_version: None,
             latest_version: None,
+            allowed: true,
             can_install: false,
             can_update: false,
             can_open: false,
@@ -166,6 +302,67 @@ mod tests {
             error_message("PORTAL_LOGIN_FAILED"),
             "Sai tài khoản hoặc mật khẩu."
         );
+    }
+
+    #[test]
+    fn storage_texts_name_the_item_and_every_reason_has_its_own_message() {
+        use crate::error::{AppError, StorageError, StorageReason::*};
+        let reasons = [
+            NoSpace,
+            BadPath,
+            BadDrive,
+            Protected,
+            Overlap,
+            NotEmpty,
+            NotWritable,
+            LinkInside,
+            AppRunning,
+            TooLong,
+            MoveFailed,
+            NotRestored,
+            Unchanged,
+            Conflict,
+            BadJournal,
+            CloudFile,
+            KeepOld,
+        ];
+        for reason in reasons {
+            let item = "Sổ Cái.exe".to_string();
+            let dto = AppError::from(StorageError { reason, item }).into();
+            let text = storage_error(&dto);
+            assert!(text.ends_with("\n\nSổ Cái.exe"), "{text}");
+            assert!(!text.contains("E-STO"), "{reason:?} chưa có câu riêng");
+        }
+        assert_eq!(leftovers(&[]), None);
+        assert!(leftovers(&[r"C:\cũ".into()]).unwrap().ends_with(r"C:\cũ"));
+    }
+
+    #[test]
+    fn a_split_path_keeps_its_end_and_loses_nothing() {
+        for (path, tail) in [
+            (r"D:\x\PortableHub\Apps", r"\PortableHub\Apps"),
+            (r"D:\Apps", r"\Apps"),
+            (r"D:\", r"\"),
+            ("Apps", ""),
+        ] {
+            let (head, end) = split_path(Path::new(path));
+            assert_eq!((head + &end, end.as_str()), (path.to_string(), tail));
+        }
+        let long = format!(r"D:\{}\Apps", "x".repeat(80));
+        assert_eq!(split_path(Path::new(&long)).1, r"\Apps");
+    }
+
+    #[test]
+    fn sizes_use_the_vietnamese_decimal_comma() {
+        for (bytes, text) in [
+            (0, "0 B"),
+            (1023, "1023 B"),
+            (1536, "1,5 KB"),
+            (5 << 30, "5,0 GB"),
+            (3 << 50, "3072,0 TB"),
+        ] {
+            assert_eq!(format_size(bytes), text);
+        }
     }
 
     #[test]

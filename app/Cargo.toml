@@ -1,6 +1,6 @@
 [package]
 name = "portable-software-hub"
-version = "0.1.2"
+version = "0.1.3"
 description = "Windows-first, local-first software lifecycle hub"
 authors = ["Portable Software Hub"]
 edition = "2021"
@@ -15,7 +15,7 @@ slint-build = "=1.19.1"
 winresource = "=0.1.34"
 
 [dependencies]
-slint = { version = "=1.19.1", default-features = false, features = ["compat-1-18", "std", "accessibility", "backend-winit", "renderer-skia", "renderer-software", "unstable-winit-030"] }
+slint = { version = "=1.19.1", default-features = false, features = ["compat-1-18", "std", "accessibility", "backend-winit", "renderer-skia", "renderer-software", "system-tray", "unstable-winit-030"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.8"
@@ -35,8 +35,10 @@ license-format = { git = "https://github.com/Glannt/portal-kit.git", tag = "lice
 ed25519-dalek = "3"
 base64 = "0.22"
 getrandom = "0.4"
-# Đọc icon của tệp chạy (Shell + GDI) để làm ảnh thẻ app; crate đã có sẵn trong cây phụ thuộc.
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+# Đọc icon của tệp chạy (Shell + GDI) để làm ảnh thẻ app; kiểm icon khay, một Hub mỗi phiên, ổ đĩa và junction. Crate đã có sẵn trong cây phụ thuộc.
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+# Hộp thoại chọn thư mục (COM). Slint đã kéo đúng bản này vào cây phụ thuộc.
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell"] }
 
 [dev-dependencies]
 tempfile = "3"

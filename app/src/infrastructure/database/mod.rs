@@ -79,7 +79,7 @@ mod tests {
     async fn migrations_run_and_installation_identity_is_unique() {
         let dir = tempfile::tempdir().unwrap();
         let pool = init_pool(&dir.path().join("test.sqlite3")).await.unwrap();
-        assert_eq!(migration_count(&pool).await.unwrap(), 9);
+        assert_eq!(migration_count(&pool).await.unwrap(), 10);
 
         let app = insert_app(&pool, "VS Code").await;
         insert_installation(&pool, &app, "C:\\Apps\\VSCode")

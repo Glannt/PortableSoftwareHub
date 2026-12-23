@@ -6,6 +6,8 @@ import { PillButton } from "button.slint";
 // Slint 1.19 không có role "alert": dùng live region assertive.
 export component Toast inherits Rectangle {
     in property <string> text;
+    // Cửa sổ đang ẩn: chưa đếm giờ tự tắt.
+    in property <bool> paused;
     callback dismissed();
     property <bool> shown;
 
@@ -30,7 +32,7 @@ export component Toast inherits Rectangle {
 
     Timer {
         interval: 5s;
-        running: true;
+        running: !root.paused;
         triggered => { root.dismissed(); }
     }
 

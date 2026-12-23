@@ -100,9 +100,22 @@ Events đã emit: `scan://progress`, `scan://completed`, `scan://cancelled`, `sc
 
 ## 6a. Hub tự cập nhật (ADR-0012) — `IN_REVIEW`
 
-- Code: `application/portal/hub_update.rs`, `AppHost::run_detached`, dải báo trong `app.slint`, `/RELAUNCH` trong `installer/hub.nsi`, `scripts/sign-release.ps1`.
-- Tắt cho tới khi danh mục có mục `portable-software-hub` (thêm lúc nào: `RELEASE-PROCESS.md` §4).
+- Code: `application/portal/hub_update.rs`, `AppHost::run_detached`, `/RELAUNCH` trong `installer/hub.nsi`, `scripts/sign-release.ps1`.
+- Thông báo: `application/portal/notifications.rs`, bảng `notifications` (migration `0011`, giữ 50 dòng mới nhất), chuông `ui/components/notification-bell.slint` (hai tab Chưa đọc/Đã đọc) và trang chi tiết `ui/pages/notification.slint`. Báo cả Hub lẫn app; lỗi lưu thông báo chỉ ghi log. Chưa có thông báo của Windows.
+- Tự cập nhật tắt cho tới khi danh mục có mục `portable-software-hub` (thêm lúc nào: `RELEASE-PROCESS.md` §4).
 - Phần `/RELAUNCH` của bộ cài chỉ được kiểm bằng `scripts/test-installer.ps1` trên CI. Chưa thử trọn vòng tải, thoát, cài, mở lại với một release thật.
+
+## 6a-2. Icon khay và hỏi khi đóng (ADR-0013) — `IN_REVIEW`
+
+- Code: `ui/tray.slint`, `ui/components/close-dialog.slint`, `ui_bridge/shell.rs` (`close_step`), `infrastructure/tray.rs`, `infrastructure/single_instance.rs`, mục "Khi đóng cửa sổ" ở trang Cài đặt.
+- Icon khay thật, đưa cửa sổ lên trước, Explorer khởi động lại và RAM lúc ẩn chưa có test tự động: phải thử tay trên Windows.
+
+## 6a-3. Chuyển thư mục lưu trữ (ADR-0014) — `IN_REVIEW`
+
+- Code: `application/storage/{plan,moving,old_logs}.rs`, `infrastructure/{disk,folder_dialog}.rs`, `ui_bridge/storage.rs`, `ui/components/{dialog,move-dialog}.slint`, mục "Thư mục lưu trữ" ở trang Cài đặt.
+- Test dùng thư mục tạm: lỗi và mất điện ở từng bước rồi khởi động lại, cả cùng ổ lẫn khác ổ (khác ổ được giả lập, tệp vẫn được chép thật). Thêm một lần chuyển giữa thư mục tạm và thư mục build, là hai ổ thật nếu chúng nằm ở hai ổ.
+- Chưa có test tự động, phải thử tay: hộp thoại chọn thư mục của Windows, rút ổ đĩa giữa chừng, ổ gần đầy, app thật cập nhật và gỡ qua junction.
+- Bước sau (v0.1.4): [`PLAN-0.1.4-MOVED-APPS.md`](PLAN-0.1.4-MOVED-APPS.md).
 
 ## 6b. Portal first-party (CR-020: PSH-100, PSH-101) — `IN_REVIEW`
 

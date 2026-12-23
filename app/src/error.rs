@@ -35,6 +35,8 @@ pub enum AppError {
     AdoptionCapability(String),
     #[error(transparent)]
     Portal(#[from] PortalError),
+    #[error(transparent)]
+    Storage(#[from] StorageError),
 }
 
 impl AppError {
@@ -56,6 +58,7 @@ impl AppError {
             Self::ProcessPolicy(_) => "E-PROC-004",
             Self::AdoptionCapability(_) => "E-ADP-003",
             Self::Portal(e) => e.code(),
+            Self::Storage(e) => e.reason.code(),
         }
     }
 
@@ -68,6 +71,64 @@ impl AppError {
                 | Self::ProcessTimeout
                 | Self::Portal(PortalError::NetworkUnavailable)
         )
+    }
+}
+
+/// Từ chối hoặc hỏng khi chuyển thư mục lưu trữ (ADR-0014); `item` là thư mục, tệp hay app liên quan.
+#[derive(Debug, Error)]
+#[error("storage move: {reason:?}: {item}")]
+pub struct StorageError {
+    pub reason: StorageReason,
+    pub item: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StorageReason {
+    NoSpace,
+    BadPath,
+    BadDrive,
+    Protected,
+    Overlap,
+    NotEmpty,
+    NotWritable,
+    LinkInside,
+    AppRunning,
+    TooLong,
+    /// Hỏng giữa chừng, mọi thứ đã về như cũ.
+    MoveFailed,
+    /// Còn dở; lần thử sau hoặc lần mở Hub sau làm tiếp.
+    NotRestored,
+    Unchanged,
+    /// Còn dở: có tệp mới ở chỗ mà thư mục đã chuyển phải về.
+    Conflict,
+    /// Nhật ký chuyển hỏng hoặc không phải của cấu hình này.
+    BadJournal,
+    CloudFile,
+    /// Đã đổi cài đặt nhưng không thấy bản mới: bản cũ phải được giữ.
+    KeepOld,
+}
+
+impl StorageReason {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::NoSpace => "E-STO-002",
+            Self::BadPath => "E-STO-003",
+            Self::BadDrive => "E-STO-004",
+            Self::Protected => "E-STO-005",
+            Self::Overlap => "E-STO-006",
+            Self::NotEmpty => "E-STO-007",
+            Self::NotWritable => "E-STO-008",
+            Self::LinkInside => "E-STO-009",
+            Self::AppRunning => "E-STO-010",
+            Self::TooLong => "E-STO-011",
+            Self::MoveFailed => "E-STO-012",
+            Self::NotRestored => "E-STO-013",
+            Self::Unchanged => "E-STO-014",
+            Self::Conflict => "E-STO-015",
+            Self::BadJournal => "E-STO-016",
+            Self::CloudFile => "E-STO-017",
+            Self::KeepOld => "E-STO-018",
+        }
     }
 }
 
@@ -137,11 +198,15 @@ pub struct AppErrorDto {
 
 impl From<AppError> for AppErrorDto {
     fn from(error: AppError) -> Self {
+        let details = match &error {
+            AppError::Storage(e) => Some(serde_json::json!({ "item": e.item })),
+            _ => None,
+        };
         Self {
             code: error.code().to_string(),
             message: error.to_string(),
             retryable: error.retryable(),
-            details: None,
+            details,
         }
     }
 }

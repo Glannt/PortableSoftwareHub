@@ -57,12 +57,30 @@ Mọi lỗi qua IPC có `code`, `message`, `retryable`, `details?`. Code dạng 
 | Code | Message | Retryable | Recovery |
 |---|---|---|---|
 | `E-STO-001` | Đường dẫn nằm ngoài root cho phép | Không | Reject path traversal |
-| `E-STO-002` | Không đủ dung lượng | Có | Hủy migration/cài đặt |
+| `E-STO-002` | Không đủ dung lượng | Không | Hủy migration/cài đặt |
+| `E-STO-003` | Đường dẫn không dùng được (không tuyệt đối, UNC, ký tự bộ cài không nhận) | Không | Chọn thư mục khác |
+| `E-STO-004` | Ổ mạng, ổ tháo rời hoặc ổ đang vắng mặt | Không | Chọn ổ cố định trong máy |
+| `E-STO-005` | Thư mục của Windows, của người dùng hoặc của chính Hub | Không | Chọn thư mục khác |
+| `E-STO-006` | Các thư mục lưu trữ trùng hoặc nằm trong nhau | Không | Chọn thư mục khác |
+| `E-STO-007` | Thư mục đích đã có tệp | Không | Chọn thư mục khác; không ghi đè, không trộn |
+| `E-STO-008` | Không ghi được vào thư mục đích | Không | Chọn thư mục khác |
+| `E-STO-009` | Có junction/symlink trong thư mục cần chuyển | Không | Gỡ liên kết được nêu tên |
+| `E-STO-010` | Có app đang chạy từ thư mục Ứng dụng | Không | Đóng app được nêu tên |
+| `E-STO-011` | Đường dẫn mới quá dài | Không | Chọn thư mục gần gốc ổ đĩa |
+| `E-STO-012` | Lỗi giữa chừng, đã trả lại như cũ | Không | Đóng các app rồi thử lại |
+| `E-STO-013` | Lần chuyển trước chưa dọn xong | Không | Đóng app, cắm lại ổ đĩa, thử lại |
+| `E-STO-014` | Thư mục đã ở đúng chỗ được chọn | Không | Không cần làm gì |
+| `E-STO-015` | Lần chuyển trước chưa xong: có tệp mới ở chỗ thư mục phải về | Không | Dời thư mục được nêu tên rồi thử lại |
+| `E-STO-016` | Nhật ký chuyển hỏng hoặc của cấu hình khác | Không | Thử lại; chuyển `.psh-moving`, `.psh-new` về đường dẫn trong Cài đặt, không gộp hay thay thế; sau cùng mới đổi tên tệp nhật ký |
+| `E-STO-017` | Tệp chỉ nằm trên đám mây | Không | Tải tệp về máy |
+| `E-STO-018` | Đã đổi cài đặt nhưng không thấy bản mới (ổ vắng) | Không | Giữ thư mục được nêu tên, cắm lại ổ, mở lại Hub |
 | `E-EXP-001` | Profile sai schema version | Không | Reject import (AC-16) |
 | `E-EXP-002` | Profile chứa secret | Không | Reject/scrub, không import |
 | `E-EXP-003` | Import validation thất bại | Không | Hiển thị lỗi từng entry, không apply một phần |
 | `E-CFG-001` | Config không hợp lệ | Không | Giữ config cũ, log lỗi |
 | `E-SEC-001` | Thao tác bị từ chối bởi trust policy | Không | Audit denied event |
+
+`E-STO-002` đến `E-STO-018` kèm `details.item`: thư mục, tệp hay app gây ra lỗi (ADR-0014).
 
 ## 7. Logging rule
 

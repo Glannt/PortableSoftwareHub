@@ -13,7 +13,7 @@ export component SignInPage inherits Rectangle {
     property <bool> new-password-ok: Portal.new-password.character-count >= 8 && Portal.new-password == confirm.text;
     property <length> form-area-height: Math.max(root.height, form.preferred-height + 24px);
 
-    // Form kích hoạt cao hơn chỗ còn lại khi cửa sổ nhỏ nhất có thêm dải báo bản Hub mới: cho cuộn.
+    // Form kích hoạt cao hơn chỗ còn lại khi cửa sổ ở cỡ nhỏ nhất: cho cuộn.
     ScrollView {
         content-width: root.width;
         content-height: root.form-area-height;

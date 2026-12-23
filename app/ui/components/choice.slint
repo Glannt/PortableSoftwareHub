@@ -1,0 +1,79 @@
+import { Theme } from "../theme.slint";
+
+// Ô chọn kèm chữ: `radio` thì tròn (một trong nhiều), không thì ô đánh dấu. Dùng `radio` thì đặt luôn
+// `accessible-role: radio-button` (Slint bắt role là hằng).
+export component Choice inherits HorizontalLayout {
+    in property <string> text;
+    in property <string> hint;
+    in property <bool> checked;
+    in property <bool> radio;
+    // Viền khi bàn phím đang ở đây.
+    in property <bool> focused;
+    callback clicked();
+
+    accessible-role: checkbox;
+    accessible-label: root.text;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-action-default => { root.clicked(); }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+
+        HorizontalLayout {
+            spacing: 10px;
+
+            VerticalLayout {
+                alignment: start;
+                padding-top: 1px;
+
+                Rectangle {
+                    width: 18px;
+                    height: 18px;
+                    border-radius: root.radio ? 9px : 5px;
+                    background: root.checked ? Theme.accent : Theme.glass-fill;
+                    border-width: root.focused ? 2px : 1px;
+                    border-color: root.focused ? Theme.text : root.checked ? Theme.accent : Theme.text-muted;
+
+                    if root.checked && root.radio: Rectangle {
+                        width: 8px;
+                        height: 8px;
+                        border-radius: 4px;
+                        background: Theme.accent-text;
+                    }
+
+                    if root.checked && !root.radio: Image {
+                        source: @image-url("../icons/check.svg");
+                        width: 14px;
+                        height: 14px;
+                        colorize: Theme.accent-text;
+                        accessible-role: none;
+                    }
+                }
+            }
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: start;
+                spacing: 2px;
+
+                Text {
+                    text: root.text;
+                    color: Theme.text;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                    accessible-role: none;
+                }
+
+                if root.hint != "": Text {
+                    text: root.hint;
+                    color: Theme.text-muted;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                    accessible-role: none;
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,19 @@
+import { Theme } from "../theme.slint";
+
+// Mặt nền của các popup ở thanh tiêu đề. Popup được tạo lại mỗi lần mở nên hiệu ứng chạy lại từ đầu.
+export component PopupPanel inherits Rectangle {
+    // Mở ra: phóng từ 92% lên 100% và hiện dần, neo ở góc trên phải.
+    property <bool> open;
+    // Bật sau khung đầu: gán trong `init` thì giá trị đầu không bao giờ được vẽ, không có hiệu ứng.
+    Timer { interval: 16ms; running: !root.open; triggered => { root.open = true; } }
+    opacity: self.open ? 1 : 0;
+    transform-scale: self.open ? 1 : 0.92;
+    transform-origin: { x: self.width, y: 0 };
+    animate opacity, transform-scale { duration: 160ms; easing: ease-out; }
+    background: Theme.glass-fill-opaque;
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: Theme.glass-border;
+    drop-shadow-blur: 16px;
+    drop-shadow-color: #00000033;
+}

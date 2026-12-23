@@ -26,6 +26,7 @@
 | `0003_lifecycle.sql` | `storage_locations`, `backup_policies`, `adoption_records`, `update_jobs`, `backups`, `export_profiles` |
 | `0004_analytics.sql` | `usage_sessions`, `usage_daily_stats`, `audit_events` |
 | `0005_integrity.sql` | Index, view, trigger (updated_at, audit append-only) |
+| `0011_notifications.sql` | `notifications`: bản cập nhật đã báo, khóa (`product_id`, `version`), `read_at` NULL là chưa đọc; giữ 50 dòng mới nhất |
 
 Thứ tự tạo bảng được chọn để mọi FK tồn tại trước khi DML chạy. `update_jobs.backup_id` là soft reference (không có FK) để tránh cycle với `backups.update_job_id`.
 

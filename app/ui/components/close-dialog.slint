@@ -1,0 +1,114 @@
+import { Theme } from "../theme.slint";
+import { DialogButton, DialogPanel } from "dialog.slint";
+import { Choice } from "choice.slint";
+
+// Hỏi khi đóng cửa sổ. Vẽ trong cửa sổ chính và chỉ tạo lúc cần: không tốn thêm cửa sổ hay RAM.
+export component CloseDialog inherits Rectangle {
+    // Có icon ở khay. Không có mà vẫn ẩn cửa sổ thì người dùng mất Hub.
+    in property <bool> can-hide;
+    // Cùng giá trị với SettingsData.close-action (1 khay, 2 thoát); `true` là ghi nhớ.
+    callback chosen(int, bool);
+    callback cancelled();
+    property <bool> remember;
+
+    background: #00000066;
+    // Che cả cửa sổ: không bấm hay cuộn được trang phía sau.
+    TouchArea {
+        scroll-event => { return accept; }
+    }
+
+    init => {
+        if (root.can-hide) {
+            hide.focus();
+        } else {
+            quit.focus();
+        }
+    }
+
+    FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.cancelled();
+            } else if (event.text == Key.Tab) {
+                // Vòng trong hộp thoại: khay, thoát, hủy, ghi nhớ.
+                if (hide.focused) {
+                    quit.focus();
+                } else if (quit.focused) {
+                    cancel.focus();
+                } else if (cancel.focused) {
+                    keep.focus();
+                } else if (root.can-hide) {
+                    hide.focus();
+                } else {
+                    quit.focus();
+                }
+            } else if (event.text == Key.Backtab) {
+                if (keep.has-focus) {
+                    cancel.focus();
+                } else if (cancel.focused) {
+                    quit.focus();
+                } else if (quit.focused && root.can-hide) {
+                    hide.focus();
+                } else {
+                    keep.focus();
+                }
+            }
+            // Không phím nào lọt ra trang phía sau.
+            return accept;
+        }
+
+        DialogPanel {
+            width: 440px;
+            title: "Đóng Hub?";
+
+            Text {
+                text: root.can-hide ? "Thu xuống khay thì Hub vẫn chạy. Bấm icon Hub cạnh đồng hồ để mở lại." : "Không tạo được icon ở khay hệ thống nên lúc này chỉ có thể thoát Hub.";
+                color: Theme.text-muted;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+
+            keep := FocusScope {
+                focus-on-click: false;
+                key-pressed(event) => {
+                    if (event.text == Key.Return || event.text == Key.Space) {
+                        root.remember = !root.remember;
+                        return accept;
+                    }
+                    return reject;
+                }
+
+                Choice {
+                    text: "Ghi nhớ lựa chọn, không hỏi lại";
+                    checked: root.remember;
+                    focused: keep.has-focus;
+                    clicked => { root.remember = !root.remember; }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+
+                hide := DialogButton {
+                    visible: root.can-hide;
+                    text: "Thu xuống khay";
+                    clicked => { root.chosen(1, root.remember); }
+                }
+
+                quit := DialogButton {
+                    text: "Thoát Hub";
+                    primary: false;
+                    clicked => { root.chosen(2, root.remember); }
+                }
+
+                cancel := DialogButton {
+                    text: "Hủy";
+                    primary: false;
+                    clicked => { root.cancelled(); }
+                }
+            }
+        }
+    }
+}

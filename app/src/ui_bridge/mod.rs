@@ -6,19 +6,28 @@ pub mod apps;
 pub mod home;
 pub mod settings;
 pub mod shell;
+pub mod storage;
 
-use crate::{state::AppState, AppWindow};
+use crate::{config, infrastructure::tray, state::AppState, AppWindow};
 use std::future::Future;
 
 /// Gắn mọi callback của giao diện. Gọi một lần, trước event loop.
 pub fn wire(window: &AppWindow, rt: &tokio::runtime::Handle, state: &AppState) {
-    let theme = state.config.blocking_read().ui.theme;
+    let ui = state.config.blocking_read().ui.clone();
     let window_state_path = state.config_path.with_file_name("window.toml");
-    shell::wire(window, theme, window_state_path);
+    shell::wire(window, ui.theme, window_state_path, tray::icon_present);
     apps::wire(window, rt, state);
     admin::wire(window, rt, state);
     home::wire(window, rt, state);
     settings::wire(window, rt, state);
+    storage::wire(window, rt, state);
+    settings::wire_close_action(window, ui.close_action, {
+        let state = state.clone();
+        move |action| {
+            let mut config = state.config.blocking_write();
+            config::save_close_action(&state.config_path, &mut config, action)
+        }
+    });
     window.set_app_version(env!("CARGO_PKG_VERSION").into());
 }
 
