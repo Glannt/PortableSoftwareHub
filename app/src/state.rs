@@ -18,7 +18,8 @@ pub struct AppState {
     pub config_path: PathBuf,
     pub db_path: PathBuf,
     /// Giữ trong lúc chuyển thư mục lưu trữ hoặc dọn lần chuyển dở: hai việc cùng lúc sẽ giẫm lên nhau.
-    pub storage_job: Arc<Mutex<()>>,
+    /// Bên trong: thư mục cũ còn sót mà người dùng chưa được báo.
+    pub storage_job: Arc<Mutex<Vec<PathBuf>>>,
     /// Bản mới nhất theo manifest đã kiểm của từng sản phẩm portal (chỉ trong bộ nhớ).
     pub portal_latest: crate::application::portal::LatestCache,
 }

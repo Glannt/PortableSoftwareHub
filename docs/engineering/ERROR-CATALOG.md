@@ -71,7 +71,7 @@ Mọi lỗi qua IPC có `code`, `message`, `retryable`, `details?`. Code dạng 
 | `E-STO-013` | Lần chuyển trước chưa dọn xong | Không | Đóng app, cắm lại ổ đĩa, thử lại |
 | `E-STO-014` | Thư mục đã ở đúng chỗ được chọn | Không | Không cần làm gì |
 | `E-STO-015` | Lần chuyển trước chưa xong: có tệp mới ở chỗ thư mục phải về | Không | Dời thư mục được nêu tên rồi thử lại |
-| `E-STO-016` | Nhật ký chuyển hỏng hoặc của cấu hình khác | Không | Thử lại; đổi `.psh-moving`, `.psh-new` về tên gốc; sau cùng mới đổi tên tệp nhật ký |
+| `E-STO-016` | Nhật ký chuyển hỏng hoặc của cấu hình khác | Không | Thử lại; chuyển `.psh-moving`, `.psh-new` về đường dẫn trong Cài đặt, không gộp hay thay thế; sau cùng mới đổi tên tệp nhật ký |
 | `E-STO-017` | Tệp chỉ nằm trên đám mây | Không | Tải tệp về máy |
 | `E-STO-018` | Đã đổi cài đặt nhưng không thấy bản mới (ổ vắng) | Không | Giữ thư mục được nêu tên, cắm lại ổ, mở lại Hub |
 | `E-EXP-001` | Profile sai schema version | Không | Reject import (AC-16) |

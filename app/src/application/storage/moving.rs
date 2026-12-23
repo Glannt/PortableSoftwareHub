@@ -301,7 +301,7 @@ impl Journal {
                 placed = placed.and(lead(link, after));
             }
         }
-        self.check_new_copies(|m| has_content(&m.to) || points_to(&m.to, &m.staging))?;
+        self.check_new_copies(|m| is_real_dir(&m.to) || points_to(&m.to, &m.staging))?;
         for m in &self.moves {
             if machine.volume(&m.to).is_err() {
                 placed = placed.and(Err(refuse(StorageReason::NotRestored, &m.to)));

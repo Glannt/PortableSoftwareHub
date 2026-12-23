@@ -72,16 +72,18 @@ pub async fn storage_move(
     let places = storage_places(state)?;
     let shared = state.clone();
     let result = blocking(move || {
-        let _job = shared.storage_job.lock().unwrap_or_else(|e| e.into_inner());
+        let mut untold = shared.storage_job.lock().unwrap_or_else(|e| e.into_inner());
         let (path, pc) = (&shared.config_path, &storage::ThisPc);
         let config = shared.config.blocking_read().clone();
         // Lần chuyển trước chưa dọn xong thì dọn trước: chỉ có một nhật ký chuyển.
-        storage::recover(path, &config, pc)?;
+        untold.extend(storage::recover(path, &config, pc)?.left);
         let plan = plan_choice(&config, &choice, &places)?;
-        storage::execute(path, &plan, pc, &progress, || {
+        let mut report = storage::execute(path, &plan, pc, &progress, || {
             let mut config = shared.config.blocking_write();
             config::update(path, &mut config, |c| plan.apply(c))
-        })
+        })?;
+        report.left.append(&mut untold);
+        Ok(report)
     })
     .await;
     // Bảng này chỉ là bản sao của config, lần khởi động sau ghi lại.
@@ -96,17 +98,19 @@ pub async fn storage_move(
 /// thư mục cũ phải về.
 async fn settle_storage(state: &AppState) -> CommandResult<()> {
     let shared = state.clone();
-    let report = blocking(move || {
-        let _job = shared.storage_job.lock().unwrap_or_else(|e| e.into_inner());
+    blocking(move || {
+        let mut untold = shared.storage_job.lock().unwrap_or_else(|e| e.into_inner());
         // Đọc config sau khi có khóa: việc trước đó có thể vừa đổi nó.
         let config = shared.config.blocking_read().clone();
-        storage::recover(&shared.config_path, &config, &storage::ThisPc)
+        let report = storage::recover(&shared.config_path, &config, &storage::ThisPc)?;
+        if !report.left.is_empty() {
+            tracing::warn!(left = ?report.left, "old storage folders still hold files");
+        }
+        // Báo cùng kết quả của lần chuyển kế tiếp.
+        untold.extend(report.left);
+        Ok(())
     })
-    .await?;
-    if !report.left.is_empty() {
-        tracing::warn!(left = ?report.left, "old storage folders still hold files");
-    }
-    Ok(())
+    .await
 }
 
 fn storage_places(state: &AppState) -> CommandResult<storage::Places> {
@@ -508,8 +512,11 @@ mod tests {
         let choice = |picked: PathBuf| StorageChoice { root: None, picked };
         let preview = storage_preview(&state, choice(dir.path().join("mới"))).await;
         assert!(preview.unwrap().leaves_link);
+        let untold = dir.path().join("còn sót từ lần trước");
+        state.storage_job.lock().unwrap().push(untold.clone());
         let report = storage_move(&state, choice(dir.path().join("mới")), |_| ()).await;
-        assert!(report.unwrap().left.is_empty());
+        assert_eq!(report.unwrap().left, [untold]);
+        assert!(state.storage_job.lock().unwrap().is_empty());
 
         let apps = dir.path().join("mới").join("PortableHub").join("Apps");
         assert_eq!(state.config.read().await.storage.apps, apps);

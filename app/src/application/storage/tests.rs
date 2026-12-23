@@ -957,6 +957,30 @@ fn the_old_copy_is_kept_when_the_new_one_is_not_complete() {
     }
 }
 
+/// Mất điện trước khi xóa bản cũ, rồi người dùng dọn trống chỗ mới: ổ đĩa vẫn có mặt nên không được chặn.
+#[test]
+fn an_emptied_new_folder_settles_and_the_old_copy_is_reported() {
+    let scenario: Scenario = (&[], Some(1), "Other");
+    let mut room = prepared(&scenario);
+    let (_, commit) = step_count(&scenario);
+    let pc = Fake {
+        // Đúng bước "delete old": Tải về không có junction.
+        crash_at: Some(commit + 2),
+        ..Default::default()
+    };
+    let _ = catch_unwind(AssertUnwindSafe(|| room.go(Some(1), "Other", &pc)));
+    assert_eq!(pc.names.lock().unwrap().last().unwrap(), "delete old");
+    fs::remove_file(room.at("Other/Downloads/a.zip")).unwrap();
+    let old = room.at("home/PortableHub/Downloads.psh-moving");
+    let report = room.restart(&Fake::default()).unwrap();
+    assert_eq!(report.left, std::slice::from_ref(&old));
+    assert!(old.join("a.zip").is_file());
+    assert_eq!(
+        room.restart(&Fake::default()).unwrap(),
+        MoveReport::default()
+    );
+}
+
 #[test]
 fn every_old_folder_to_keep_is_named() {
     let scenario: Scenario = (&[], None, "Other");
