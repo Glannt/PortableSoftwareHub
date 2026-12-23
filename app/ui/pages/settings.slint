@@ -6,6 +6,7 @@ import { Section } from "../components/section.slint";
 import { Choice } from "../components/choice.slint";
 import { Toggle } from "../components/toggle.slint";
 import { MoveRow, MoveStage } from "../components/move-dialog.slint";
+import { PathParts, PathText } from "../components/path-text.slint";
 
 // Một capability của một provider. `capability == ""`: provider không khai báo capability có side-effect.
 export struct GrantRow {
@@ -19,7 +20,7 @@ export struct GrantRow {
 
 // Một thư mục lưu trữ. `missing`: ổ đĩa của nó đang vắng.
 export struct StorageRow {
-    path: string,
+    path: PathParts,
     missing: bool,
 }
 
@@ -130,13 +131,11 @@ component RootLine inherits HorizontalLayout {
             accessible-role: none;
         }
 
-        Text {
-            text: root.location.path;
+        PathText {
+            path: root.location.path;
             color: Theme.text;
             font-size: 13px;
-            overflow: elide;
-            accessible-role: AccessibleRole.text;
-            accessible-label: "\{root.name.label}: \{root.location.path}";
+            accessible-label: "\{root.name.label}: \{root.location.path.head}\{root.location.path.tail}";
         }
 
         Text {

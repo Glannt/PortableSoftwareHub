@@ -18,8 +18,8 @@ use portable_software_hub_lib::{
             StorageOps,
         },
     },
-    Admin, AppWindow, HubTray, MoveStage, NotificationItem, Portal, ProductItem, SettingsData,
-    StorageRow, Theme,
+    Admin, AppWindow, HubTray, MoveStage, NotificationItem, PathParts, Portal, ProductItem,
+    SettingsData, StorageRow, Theme,
 };
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::{
@@ -361,7 +361,8 @@ fn storage_folders_move_from_the_settings_page(app: &AppWindow) {
     let data = app.global::<SettingsData>();
     let first_root = |app: &AppWindow| {
         let row = app.global::<SettingsData>().get_roots().row_data(0);
-        row.unwrap_or_default().path.to_string()
+        let path = row.unwrap_or_default().path;
+        format!("{}{}", path.head, path.tail)
     };
     let idle = |app: &AppWindow| app.global::<SettingsData>().get_move_stage() == MoveStage::Idle;
     run_until(app, |app| {
@@ -418,7 +419,7 @@ fn storage_folders_move_from_the_settings_page(app: &AppWindow) {
     );
     run_until(app, |app| {
         let row = app.global::<SettingsData>().get_roots().row_data(0);
-        row.is_some_and(|r| r.path.starts_with("D:"))
+        row.is_some_and(|r| r.path.head.starts_with("D:"))
     });
     assert!(!portal.get_busy() && !admin.get_busy());
     assert!(has_label(app, "Đã chuyển xong"));
@@ -544,7 +545,10 @@ fn storage_rows_and_dialog_fit_the_smallest_window_with_long_paths() {
     app.window().set_size(slint::LogicalSize::new(900.0, 600.0));
     let data = app.global::<SettingsData>();
     let rows = FOLDERS.map(|folder| StorageRow {
-        path: format!(r"{LONG}\{folder}").into(),
+        path: PathParts {
+            head: LONG.into(),
+            tail: format!(r"\{folder}").into(),
+        },
         missing: false,
     });
     data.set_roots(ModelRc::new(VecModel::from(rows.to_vec())));
@@ -585,11 +589,11 @@ fn a_refused_move_says_why_and_names_the_item() {
         })
     };
     show_result(&app, Err(refused().into()));
-    assert!(has_label(&app, "Chưa chuyển được"));
+    assert!(has_label(&app, "Chưa chuyển xong"));
     let text = app.global::<SettingsData>().get_move_result();
     assert!(text.contains("đóng nó") && text.contains("Sổ Cái.exe"));
     click(&app, "Xong");
-    assert!(!has_label(&app, "Chưa chuyển được"));
+    assert!(!has_label(&app, "Chưa chuyển xong"));
 
     // Lúc khởi động: không có gì để nói thì im lặng.
     let portal = app.global::<Portal>();

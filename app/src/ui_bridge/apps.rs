@@ -412,7 +412,7 @@ pub fn finish_hub_update(w: &AppWindow, result: CommandResult<()>) {
         Ok(()) => w.invoke_save_and_quit(),
         Err(e) => {
             let portal = w.global::<Portal>();
-            portal.set_error(view_model::error_message(&e.code).into());
+            portal.set_error(view_model::storage_error(&e).into());
             portal.set_hub_updating(false);
             portal.set_busy(false);
             w.global::<Admin>().set_busy(false);
@@ -448,7 +448,7 @@ fn apply_view(w: &AppWindow, products: &Products, result: CommandResult<PortalVi
             show_products(w, &view.products, &w.get_query());
             *products.lock().unwrap_or_else(|e| e.into_inner()) = view.products;
         }
-        Err(e) => portal.set_error(view_model::error_message(&e.code).into()),
+        Err(e) => portal.set_error(view_model::storage_error(&e).into()),
     }
     portal.set_busy(false);
 }

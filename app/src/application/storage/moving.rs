@@ -1,5 +1,6 @@
 //! Làm việc chuyển theo `MovePlan`. Nhật ký `move-journal.json` ghi ý định trước khi đụng vào đĩa; lần
-//! lưu config là điểm chốt: chưa lưu thì trả lại hết, đã lưu thì làm nốt. Các bước trả lại và làm nốt
+//! lưu config là điểm chốt: chưa lưu thì trả lại hết, đã lưu thì làm nốt (mới có thư mục ở chỗ mới, mới có
+//! junction). Các bước trả lại và làm nốt
 //! nhìn trạng thái thật trên đĩa nên chạy lại bao nhiêu lần cũng được.
 
 use super::{
@@ -17,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
+    ffi::OsStr,
     fs, io,
     os::windows::fs::MetadataExt,
     path::{Path, PathBuf},
@@ -27,13 +29,15 @@ const JOURNAL: &str = "move-journal.json";
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct MoveReport {
-    /// Bản cũ còn sót ở ổ cũ (tệp lạ, hoặc tệp đang bị khóa); người dùng tự xóa.
+    /// Thư mục cũ còn tệp mà Hub không xóa (tệp lạ, tệp mới, hoặc đang bị khóa); người dùng tự xem.
     pub left: Vec<PathBuf>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
 struct Journal {
-    /// Config đã mang giá trị này nghĩa là đã chốt.
+    /// Config đang mang giá trị này: chưa chốt.
+    from: StorageRoots,
+    /// Config đã mang giá trị này: đã chốt.
     to: StorageRoots,
     moves: Vec<RootMove>,
     links: Vec<LinkChange>,
@@ -41,20 +45,23 @@ struct Journal {
     made: Vec<PathBuf>,
     /// Thư mục cũ sẽ không còn dùng, xóa nếu rỗng.
     emptied: Vec<PathBuf>,
+    /// Đã trả lại xong, chỉ còn bản chép dở ở một ổ đang vắng.
+    restored: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
 struct RootMove {
     from: PathBuf,
     to: PathBuf,
-    to_was_empty_dir: bool,
+    /// Nằm cạnh `to`. Trước điểm chốt thư mục mới chỉ ở đây, không app nào biết chỗ này nên không thể có
+    /// dữ liệu mới hơn bản gốc.
+    staging: PathBuf,
     /// Chỉ có khi khác ổ đĩa.
     copy: Option<CopyMove>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
 struct CopyMove {
-    staging: PathBuf,
     aside: PathBuf,
     entries: Vec<Entry>,
 }
@@ -62,18 +69,20 @@ struct CopyMove {
 impl RootMove {
     /// Nơi bản gốc nằm sau khi đã rời `from`.
     fn original(&self) -> &Path {
-        self.copy.as_ref().map_or(&self.to, |c| &c.aside)
+        self.copy.as_ref().map_or(&self.staging, |c| &c.aside)
     }
 }
 
 impl Journal {
     fn new(plan: &MovePlan) -> Self {
         let mut journal = Self {
+            from: plan.source(),
             to: plan.target(),
             moves: Vec::new(),
             links: plan.links.clone(),
             made: Vec::new(),
             emptied: Vec::new(),
+            restored: false,
         };
         for root in &plan.roots {
             match root.action {
@@ -91,9 +100,8 @@ impl Journal {
                     journal.moves.push(RootMove {
                         from: root.from.clone(),
                         to: root.to.clone(),
-                        to_was_empty_dir: root.to_exists,
+                        staging: staging_for(&root.to),
                         copy: copy.then(|| CopyMove {
-                            staging: staging_for(&root.to),
                             aside: aside_for(&root.from),
                             entries: root.entries.clone(),
                         }),
@@ -114,61 +122,58 @@ impl Journal {
         journal
     }
 
-    fn load(path: &Path) -> AppResult<Option<Self>> {
+    /// Tệp hỏng, hoặc của một cấu hình khác, thì không đoán.
+    fn load(path: &Path, config: &AppConfig) -> AppResult<Option<Self>> {
         let text = match fs::read_to_string(path) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-            text => text.at(path)?,
+            text => text,
         };
-        Ok(Some(
-            serde_json::from_str(&text)
-                .map_err(io::Error::from)
-                .at(path)?,
-        ))
+        let journal = text.and_then(|t| Ok(serde_json::from_str::<Self>(&t)?));
+        match journal {
+            Ok(j) if j.restored || [&j.from, &j.to].contains(&&config.storage) => Ok(Some(j)),
+            other => {
+                tracing::error!(error = ?other.err(), "the storage move journal is not usable");
+                Err(refuse(StorageReason::BadJournal, path))
+            }
+        }
     }
 
-    /// Đưa mọi thư mục và junction vào chỗ mới. Bản gốc của thư mục phải chép vẫn còn nguyên bên cạnh.
-    fn place(&self, machine: &dyn Machine, progress: &dyn Fn(f32)) -> AppResult<()> {
-        for link in self.links.iter().filter(|l| l.after.is_none()) {
-            machine.step("unlink").at(&link.path)?;
-            remove_link(link, link.before.as_deref()).at(&link.path)?;
-        }
+    fn save(&self, path: &Path) -> AppResult<()> {
+        let text = serde_json::to_string(self).map_err(io::Error::from);
+        text.and_then(|text| write_whole(path, &text)).at(path)
+    }
+
+    /// Đưa mọi thư mục tới ngay cạnh chỗ mới. Chưa đụng vào chỗ mới hay junction nào: hai thứ đó là
+    /// đường app đi vào, chỉ đổi sau điểm chốt.
+    fn stage(&self, machine: &dyn Machine, progress: &dyn Fn(f32)) -> AppResult<()> {
         for dir in &self.made {
             machine.step("make folder").at(dir)?;
             fs::create_dir(dir).at(dir)?;
         }
         self.copy_all(machine, progress)?;
         for m in &self.moves {
-            if m.to_was_empty_dir {
-                machine.step("clear target").at(&m.to)?;
-                fs::remove_dir(&m.to).at(&m.to)?;
-            }
-            let Some(copy) = &m.copy else {
-                machine.step("rename").at(&m.from)?;
-                rename(&m.from, &m.to).at(&m.from)?;
-                continue;
-            };
             machine.step("set aside").at(&m.from)?;
-            rename(&m.from, &copy.aside).at(&m.from)?;
+            rename(&m.from, m.original()).at(&m.from)?;
+            let Some(copy) = &m.copy else { continue };
             // Đổi tên được nghĩa là không ai còn mở tệp nào trong đó, nên từ đây bản gốc đứng yên.
             machine.step("check source").at(&m.from)?;
             if !same_entries(&scan(&copy.aside)?, &copy.entries, true) {
                 return Err(refuse(StorageReason::MoveFailed, &m.from));
             }
-            machine.step("put in place").at(&m.to)?;
-            rename(&copy.staging, &m.to).at(&m.to)?;
-        }
-        for link in &self.links {
-            if let Some(after) = &link.after {
-                machine.step("link").at(&link.path)?;
-                disk::set_junction(&link.path, after).at(&link.path)?;
+            machine.step("check copy").at(&m.staging)?;
+            if !same_entries(&scan(&m.staging)?, &copy.entries, false) {
+                return Err(refuse(StorageReason::MoveFailed, &m.staging));
             }
         }
         for m in &self.moves {
-            if let Some(copy) = &m.copy {
-                machine.step("check copy").at(&m.to)?;
-                if !same_entries(&scan(&m.to)?, &copy.entries, false) {
-                    return Err(refuse(StorageReason::MoveFailed, &m.to));
-                }
+            let own_link = self.links.iter().any(|l| {
+                l.after.is_none()
+                    && same_path(&l.path, &m.to)
+                    && l.before.as_ref().is_some_and(|b| points_to(&l.path, b))
+            });
+            let empty = is_real_dir(&m.to) && !has_content(&m.to);
+            if !own_link && !empty && m.to.symlink_metadata().is_ok() {
+                return Err(refuse(StorageReason::NotEmpty, &m.to));
             }
         }
         Ok(())
@@ -188,13 +193,15 @@ impl Journal {
             .sum();
         let mut done = 0;
         for (m, copy) in copies() {
-            machine.step("make staging").at(&copy.staging)?;
-            fs::create_dir(&copy.staging).at(&copy.staging)?;
+            machine.step("make staging").at(&m.staging)?;
+            fs::create_dir(&m.staging).at(&m.staging)?;
+            copy_dir_streams(&m.from, &m.staging).at(&m.from)?;
             for entry in &copy.entries {
-                let (from, to) = (m.from.join(&entry.rel), copy.staging.join(&entry.rel));
+                let (from, to) = (m.from.join(&entry.rel), m.staging.join(&entry.rel));
                 machine.step("copy").at(&from)?;
                 if entry.dir {
                     fs::create_dir(&to).at(&to)?;
+                    copy_dir_streams(&from, &to).at(&from)?;
                     disk::set_attributes(&to, entry.attributes).at(&to)?;
                 } else {
                     copy_file(&from, &to).at(&from)?;
@@ -206,56 +213,27 @@ impl Journal {
         Ok(())
     }
 
-    /// Trả lại như trước khi chuyển. Lỗi nghĩa là còn thư mục hay junction chưa về chỗ cũ.
-    fn undo(&self, machine: &dyn Machine) -> AppResult<()> {
-        let mut result = Ok(());
-        let mut keep = |r: AppResult<()>| {
-            if result.is_ok() {
-                result = r;
-            }
-        };
-        for link in self.links.iter().filter(|l| l.before.is_none()) {
-            machine.step("undo link").at(&link.path)?;
-            keep(remove_link(link, link.after.as_deref()).at(&link.path));
-        }
+    /// Trả lại như trước khi chuyển; `false`: đã trả lại, nhưng ổ chứa bản chép dở đang vắng nên chưa dọn.
+    /// Lỗi nghĩa là còn thư mục chưa về chỗ cũ.
+    fn undo(&self, machine: &dyn Machine) -> AppResult<bool> {
+        let mut result = Ok(true);
         for m in self.moves.iter().rev() {
-            machine.step("undo move").at(&m.from)?;
-            if has_content(&m.from) && has_content(m.original()) {
-                // Có người ghi vào chỗ cũ khi bản gốc còn ở chỗ kia: không đoán bên nào đúng, không xóa gì.
-                keep(Err(refuse(StorageReason::NotRestored, m.original())));
+            if !self.restored {
+                if let Err(e) = self.put_back(m, machine) {
+                    if result.is_ok() {
+                        result = Err(e);
+                    }
+                    continue;
+                }
+            }
+            // Bản gốc đã về chỗ. Từ đây chỉ dọn bản chép Hub vừa tạo.
+            let Some(copy) = &m.copy else { continue };
+            if machine.volume(&m.staging).is_err() {
+                result = result.map(|_| false);
                 continue;
             }
-            if !has_content(&m.from) {
-                if !is_real_dir(m.original()) {
-                    // Không thấy bản gốc (ổ vắng mặt): không xóa gì cả.
-                    keep(Err(refuse(StorageReason::NotRestored, &m.from)));
-                    continue;
-                }
-                remove_empty_dir(&m.from);
-                if let Err(e) = rename(m.original(), &m.from).at(&m.from) {
-                    keep(Err(e));
-                    continue;
-                }
-            }
-            // Bản gốc đã về chỗ. Từ đây chỉ dọn thứ Hub vừa tạo, dọn không hết cũng không sao.
-            if let Some(copy) = &m.copy {
-                machine.step("drop copy").at(&m.to)?;
-                if is_real_dir(&copy.staging) {
-                    let _ = fs::remove_dir_all(&copy.staging);
-                }
-                remove_known(&m.to, &copy.entries, false);
-            }
-            if m.to_was_empty_dir {
-                let _ = fs::create_dir(&m.to);
-            }
-        }
-        for link in &self.links {
-            if let Some(before) = &link.before {
-                if !points_to(&link.path, before) {
-                    machine.step("undo link").at(&link.path)?;
-                    keep(disk::set_junction(&link.path, before).at(&link.path));
-                }
-            }
+            machine.step("drop copy").at(&m.staging)?;
+            remove_known(&m.staging, &copy.entries, false);
         }
         for dir in self.made.iter().rev() {
             remove_empty_dir(dir);
@@ -263,30 +241,71 @@ impl Journal {
         result
     }
 
-    /// Việc sau điểm chốt: junction đủ, rồi mới xóa bản cũ. Trả về các bản cũ còn sót.
+    fn put_back(&self, m: &RootMove, machine: &dyn Machine) -> AppResult<()> {
+        machine.step("undo move").at(&m.from)?;
+        if is_real_dir(m.original()) {
+            put(m.original(), &m.from)
+        } else if machine.volume(&m.from).is_ok() {
+            Ok(())
+        } else {
+            Err(refuse(StorageReason::NotRestored, &m.from))
+        }
+    }
+
+    /// Việc sau điểm chốt: đưa thư mục vào chỗ mới, junction đủ, rồi mới xóa bản cũ. Trả về các thư mục
+    /// cũ còn tệp mà Hub không xóa.
     fn finish(&self, machine: &dyn Machine) -> AppResult<Vec<PathBuf>> {
-        for link in &self.links {
-            if let Some(after) = &link.after {
-                // Đã tạo trước khi chốt; chỉ khác đi khi có người đụng vào, nên không giữ cả việc dọn lại.
-                if !points_to(&link.path, after) {
-                    let _ = disk::set_junction(&link.path, after).at(&link.path);
-                }
+        for link in self.links.iter().filter(|l| l.after.is_none()) {
+            if link
+                .before
+                .as_ref()
+                .is_some_and(|b| points_to(&link.path, b))
+            {
+                machine.step("unlink").at(&link.path)?;
+                // Chỉ mất liên kết, đích còn nguyên.
+                fs::remove_dir(&link.path).at(&link.path)?;
             }
         }
-        let mut left = Vec::new();
+        let mut placed = Ok(());
         for m in &self.moves {
-            let Some(copy) = &m.copy else { continue };
-            if !is_real_dir(&copy.aside) {
+            if is_real_dir(&m.staging) {
+                machine.step("put in place").at(&m.to)?;
+                placed = placed.and(put(&m.staging, &m.to));
+            }
+        }
+        for link in &self.links {
+            if let Some(after) = &link.after {
+                machine.step("link").at(&link.path)?;
+                placed = placed.and(lead(link, after));
+            }
+        }
+        for m in &self.moves {
+            if has_content(&m.to) || points_to(&m.to, &m.staging) {
                 continue;
             }
-            if !has_content(&m.to) {
+            if let Some(copy) = m.copy.as_ref().filter(|c| is_real_dir(&c.aside)) {
                 // Ổ mới đang vắng: bản cũ là bản duy nhất còn với tới được.
-                return Err(refuse(StorageReason::MoveFailed, &m.to));
+                return Err(refuse(StorageReason::KeepOld, &copy.aside));
             }
-            machine.step("delete old").at(&copy.aside)?;
-            remove_known(&copy.aside, &copy.entries, true);
-            if is_real_dir(&copy.aside) {
-                left.push(copy.aside.clone());
+            if machine.volume(&m.to).is_err() {
+                return Err(refuse(StorageReason::NotRestored, &m.to));
+            }
+        }
+        placed?;
+
+        let mut left = Vec::new();
+        for m in &self.moves {
+            if let Some(copy) = m.copy.as_ref().filter(|c| is_real_dir(&c.aside)) {
+                machine.step("delete old").at(&copy.aside)?;
+                remove_known(&copy.aside, &copy.entries, true);
+                if is_real_dir(&copy.aside) {
+                    left.push(copy.aside.clone());
+                }
+            }
+            // Có thứ vừa ghi vào chỗ cũ trong lúc chuyển.
+            remove_empty_dir(&m.from);
+            if is_real_dir(&m.from) {
+                left.push(m.from.clone());
             }
         }
         machine.step("tidy").at(&self.to.apps)?;
@@ -297,7 +316,33 @@ impl Journal {
     }
 }
 
+/// Đưa thư mục `src` về đúng chỗ `dest`. Không đổi tên được (có tệp đang mở) thì để junction ở `dest`,
+/// để app vẫn chạy theo đường đó; lần sau gỡ junction rồi đổi tên lại.
+fn put(src: &Path, dest: &Path) -> AppResult<()> {
+    if points_to(dest, src) {
+        fs::remove_dir(dest).at(dest)?;
+    }
+    remove_empty_dir(dest);
+    if dest.symlink_metadata().is_ok() {
+        // Có người ghi vào đây khi thư mục còn ở chỗ kia: không đoán bên nào đúng, không xóa gì.
+        return Err(refuse(StorageReason::Conflict, dest));
+    }
+    rename(src, dest).at(src).inspect_err(|_| {
+        let _ = disk::set_junction(dest, src).at(dest);
+    })
+}
+
+/// Cho junction trỏ tới `after`. Junction người dùng đã trỏ đi nơi khác thì để yên.
+fn lead(link: &LinkChange, after: &Path) -> AppResult<()> {
+    match disk::link_target(&link.path) {
+        Some(now) if link.before.as_ref().is_none_or(|b| !same_path(&now, b)) => Ok(()),
+        None if has_content(&link.path) => Err(refuse(StorageReason::Conflict, &link.path)),
+        _ => disk::set_junction(&link.path, after).at(&link.path),
+    }
+}
+
 /// Chuyển theo `plan`. `commit` lưu config mới (`MovePlan::apply`); nó lỗi thì mọi thứ về như cũ.
+/// Lỗi `KeepOld`, `Conflict` hay `NotRestored` nghĩa là chưa xong hẳn: nhật ký còn đó và `recover` làm tiếp.
 pub fn execute(
     config_path: &Path,
     plan: &MovePlan,
@@ -307,66 +352,68 @@ pub fn execute(
 ) -> AppResult<MoveReport> {
     let file = config_path.with_file_name(JOURNAL);
     let journal = Journal::new(plan);
-    let text = serde_json::to_string(&journal).map_err(io::Error::from);
-    text.and_then(|text| write_whole(&file, &text)).at(&file)?;
+    journal.save(&file)?;
 
     let moved = journal
-        .place(machine, progress)
+        .stage(machine, progress)
         .and_then(|()| machine.step("commit").at(config_path))
         .and_then(|()| commit());
     if let Err(error) = moved {
         tracing::warn!(%error, "moving storage folders failed; undoing");
-        if let Err(undo) = journal.undo(machine) {
-            tracing::error!(%undo, "undoing the move failed");
-            return Err(refuse(StorageReason::NotRestored, item_of(&undo)));
-        }
-        let _ = fs::remove_file(&file);
+        settle_undo(journal, &file, machine)?;
         return Err(error);
     }
-    // Đã chốt: từ đây không còn lỗi nào làm hỏng việc chuyển, cùng lắm là sót bản cũ.
-    let left = match journal.finish(machine) {
-        Ok(left) => {
-            let _ = fs::remove_file(&file);
-            left
-        }
-        Err(error) => {
-            tracing::warn!(%error, "cleaning up after the move failed; retrying at next start");
-            let asides = journal.moves.iter().filter_map(|m| m.copy.as_ref());
-            asides
-                .map(|c| c.aside.clone())
-                .filter(|p| is_real_dir(p))
-                .collect()
-        }
-    };
-    Ok(MoveReport { left })
+    settle_finish(&journal, &file, machine)
 }
 
-/// Xử lý lần chuyển bị ngắt giữa chừng (mất điện, Hub bị tắt). Gọi lúc khởi động, trước mọi thứ ghi vào
-/// thư mục lưu trữ, và trước mỗi lần chuyển mới.
+/// Xử lý lần chuyển chưa xong (mất điện, Hub bị tắt, tệp đang mở). Gọi lúc khởi động, trước mọi thứ ghi
+/// vào thư mục lưu trữ, và trước mỗi lần chuyển hay cài app.
 pub fn recover(
     config_path: &Path,
     config: &AppConfig,
     machine: &dyn Machine,
 ) -> AppResult<MoveReport> {
     let file = config_path.with_file_name(JOURNAL);
-    let not_restored = |e| refuse(StorageReason::NotRestored, item_of(&e));
-    let Some(journal) = Journal::load(&file).map_err(not_restored)? else {
-        return Ok(MoveReport::default());
-    };
-    let left = if config.storage == journal.to {
-        journal.finish(machine).map_err(not_restored)?
+    match Journal::load(&file, config)? {
+        None => Ok(MoveReport::default()),
+        Some(journal) if !journal.restored && config.storage == journal.to => {
+            settle_finish(&journal, &file, machine)
+        }
+        Some(journal) => {
+            settle_undo(journal, &file, machine)?;
+            Ok(MoveReport::default())
+        }
+    }
+}
+
+fn settle_undo(mut journal: Journal, file: &Path, machine: &dyn Machine) -> AppResult<()> {
+    if journal.undo(machine).map_err(unsettled)? {
+        let _ = fs::remove_file(file);
     } else {
-        journal.undo(machine).map_err(not_restored)?;
-        Vec::new()
-    };
-    let _ = fs::remove_file(&file);
+        // Người dùng dùng tiếp được; bản chép dở chờ ổ đĩa quay lại.
+        journal.restored = true;
+        journal.save(file)?;
+    }
+    Ok(())
+}
+
+fn settle_finish(journal: &Journal, file: &Path, machine: &dyn Machine) -> AppResult<MoveReport> {
+    let left = journal.finish(machine).map_err(unsettled)?;
+    let _ = fs::remove_file(file);
     Ok(MoveReport { left })
 }
 
-fn item_of(error: &AppError) -> String {
+/// Lỗi khi dọn: việc chuyển còn dở, khác với `MoveFailed` là đã về như cũ.
+fn unsettled(error: AppError) -> AppError {
+    tracing::error!(%error, "a storage move is not settled");
     match error {
-        AppError::Storage(e) => e.item.clone(),
-        other => other.to_string(),
+        AppError::Storage(e)
+            if matches!(e.reason, StorageReason::Conflict | StorageReason::KeepOld) =>
+        {
+            e.into()
+        }
+        AppError::Storage(e) => refuse(StorageReason::NotRestored, e.item),
+        other => refuse(StorageReason::NotRestored, other.to_string()),
     }
 }
 
@@ -379,7 +426,11 @@ impl<T> At<T> for io::Result<T> {
     fn at(self, path: &Path) -> AppResult<T> {
         self.map_err(|error| {
             tracing::warn!(%error, path = %path.display(), "storage move step failed");
-            refuse(StorageReason::MoveFailed, path)
+            let reason = match error.kind() {
+                io::ErrorKind::StorageFull => StorageReason::NoSpace,
+                _ => StorageReason::MoveFailed,
+            };
+            refuse(reason, path)
         })
     }
 }
@@ -390,14 +441,6 @@ fn has_content(dir: &Path) -> bool {
 
 fn points_to(path: &Path, target: &Path) -> bool {
     disk::link_target(path).is_some_and(|t| same_path(&t, target))
-}
-
-/// Gỡ junction của Hub đang trỏ tới `target`; thứ khác ở chỗ đó thì để yên. Chỉ mất liên kết, đích còn nguyên.
-fn remove_link(link: &LinkChange, target: Option<&Path>) -> io::Result<()> {
-    match target {
-        Some(target) if points_to(&link.path, target) => fs::remove_dir(&link.path),
-        _ => Ok(()),
-    }
 }
 
 /// Trình diệt virus hay lập chỉ mục có thể giữ tệp trong chốc lát.
@@ -411,7 +454,8 @@ fn rename(from: &Path, to: &Path) -> io::Result<()> {
     fs::rename(from, to)
 }
 
-/// Chép một tệp, đẩy xuống đĩa và so SHA-256 của hai bên. Giữ thuộc tính và giờ sửa.
+/// Chép một tệp cùng các luồng phụ (ADS) của nó, đẩy xuống đĩa và so SHA-256 của hai bên. Giữ thuộc tính
+/// và giờ sửa.
 pub(super) fn copy_file(from: &Path, to: &Path) -> io::Result<()> {
     fs::copy(from, to)?;
     let attributes = to.metadata()?.file_attributes();
@@ -422,7 +466,37 @@ pub(super) fn copy_file(from: &Path, to: &Path) -> io::Result<()> {
     if sha256(from)? != sha256(to)? {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    Ok(())
+    check_streams(from, to)
+}
+
+/// `create_dir` không mang theo luồng phụ của thư mục như `fs::copy` làm với tệp.
+fn copy_dir_streams(from: &Path, to: &Path) -> io::Result<()> {
+    for name in disk::streams(from)? {
+        let mut stream = fs::File::create(stream_of(to, &name))?;
+        io::copy(&mut fs::File::open(stream_of(from, &name))?, &mut stream)?;
+        stream.sync_all()?;
+    }
+    check_streams(from, to)
+}
+
+/// Ổ đích không giữ được luồng phụ (FAT) thì Windows lặng lẽ bỏ chúng: coi là lỗi.
+fn check_streams(from: &Path, to: &Path) -> io::Result<()> {
+    let names = disk::streams(from)?;
+    let mut same = names == disk::streams(to)?;
+    for name in &names {
+        same = same && sha256(&stream_of(from, name))? == sha256(&stream_of(to, name))?;
+    }
+    if same {
+        Ok(())
+    } else {
+        Err(io::ErrorKind::InvalidData.into())
+    }
+}
+
+fn stream_of(path: &Path, name: &OsStr) -> PathBuf {
+    let mut full = path.as_os_str().to_owned();
+    full.push(name);
+    full.into()
 }
 
 fn sha256(path: &Path) -> io::Result<[u8; 32]> {
@@ -438,16 +512,17 @@ fn same_entries(a: &[Entry], b: &[Entry], times: bool) -> bool {
     a.iter().map(key).eq(b.iter().map(key))
 }
 
-/// Xóa trong `root` đúng những thứ có trong `entries` và chưa bị sửa, rồi các thư mục đã rỗng. Không bao
-/// giờ đi qua liên kết, kể cả khi chính `root` là liên kết.
-fn remove_known(root: &Path, entries: &[Entry], times: bool) {
+/// Xóa trong `root` đúng những thứ có trong `entries`, rồi các thư mục đã rỗng. `unchanged`: chỉ xóa tệp
+/// chưa bị sửa; bản chép dở thì tệp nào cũng xóa. Không bao giờ đi qua liên kết, kể cả khi chính `root` là
+/// liên kết.
+fn remove_known(root: &Path, entries: &[Entry], unchanged: bool) {
     let known: HashMap<&Path, &Entry> = entries.iter().map(|e| (e.rel.as_path(), e)).collect();
     if is_real_dir(root) {
-        remove_known_in(root, Path::new(""), &known, times);
+        remove_known_in(root, Path::new(""), &known, unchanged);
     }
 }
 
-fn remove_known_in(dir: &Path, rel: &Path, known: &HashMap<&Path, &Entry>, times: bool) {
+fn remove_known_in(dir: &Path, rel: &Path, known: &HashMap<&Path, &Entry>, unchanged: bool) {
     let Ok(items) = fs::read_dir(dir) else { return };
     for item in items.flatten() {
         let (path, rel) = (item.path(), rel.join(item.file_name()));
@@ -458,8 +533,10 @@ fn remove_known_in(dir: &Path, rel: &Path, known: &HashMap<&Path, &Entry>, times
             continue;
         }
         if entry.dir {
-            remove_known_in(&path, &rel, known, times);
-        } else if meta.len() == entry.size && (!times || meta.last_write_time() == entry.modified) {
+            remove_known_in(&path, &rel, known, unchanged);
+        } else if !unchanged
+            || (meta.len() == entry.size && meta.last_write_time() == entry.modified)
+        {
             let _ = disk::clear_read_only(&path);
             let _ = fs::remove_file(&path);
         }

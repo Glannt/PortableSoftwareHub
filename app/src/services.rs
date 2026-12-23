@@ -47,6 +47,7 @@ pub async fn storage_preview(
     state: &AppState,
     choice: StorageChoice,
 ) -> CommandResult<storage::MovePreview> {
+    settle_storage(state).await?;
     let places = storage_places(state)?;
     let config = state.config.read().await.clone();
     blocking(move || Ok(plan_choice(&config, &choice, &places)?.preview())).await
@@ -70,7 +71,7 @@ pub async fn storage_move(
 ) -> CommandResult<storage::MoveReport> {
     let places = storage_places(state)?;
     let shared = state.clone();
-    let report = blocking(move || {
+    let result = blocking(move || {
         let (path, pc) = (&shared.config_path, &storage::ThisPc);
         let config = shared.config.blocking_read().clone();
         // Lần chuyển trước chưa dọn xong thì dọn trước: chỉ có một nhật ký chuyển.
@@ -81,13 +82,25 @@ pub async fn storage_move(
             config::update(path, &mut config, |c| plan.apply(c))
         })
     })
-    .await?;
+    .await;
     // Bảng này chỉ là bản sao của config, lần khởi động sau ghi lại.
     let roots = state.config.read().await.storage.clone();
     if let Err(e) = storage::ensure_roots(&state.pool, &roots).await {
         tracing::warn!(code = e.code(), "saving storage locations failed");
     }
-    Ok(report)
+    result
+}
+
+/// Làm nốt lần chuyển thư mục còn dở. Chưa được thì không cài hay chuyển thêm gì: bộ cài sẽ ghi vào chỗ mà
+/// thư mục cũ phải về.
+async fn settle_storage(state: &AppState) -> CommandResult<()> {
+    let config = state.config.read().await.clone();
+    let path = state.config_path.clone();
+    let report = blocking(move || storage::recover(&path, &config, &storage::ThisPc)).await?;
+    if !report.left.is_empty() {
+        tracing::warn!(left = ?report.left, "old storage folders still hold files");
+    }
+    Ok(())
 }
 
 fn storage_places(state: &AppState) -> CommandResult<storage::Places> {
@@ -294,6 +307,7 @@ pub async fn portal_install(
     state: &AppState,
     product_id: String,
 ) -> CommandResult<portal::PortalView> {
+    settle_storage(state).await?;
     let root = portal::root_key()?;
     let http = ReqwestPortalHttp::new(portal::INSTALL_DOWNLOAD_TIMEOUT).map_err(AppError::from)?;
     let host = portal_host(state).await;
@@ -317,6 +331,7 @@ pub async fn portal_install(
 
 /// Tải, kiểm và chạy bộ cài Hub; `Ok` thì giao diện phải thoát Hub để bộ cài ghi được tệp.
 pub async fn portal_update_hub(state: &AppState) -> CommandResult<()> {
+    settle_storage(state).await?;
     let root = portal::root_key()?;
     let http = ReqwestPortalHttp::new(portal::INSTALL_DOWNLOAD_TIMEOUT).map_err(AppError::from)?;
     let host = portal_host(state).await;
@@ -329,6 +344,7 @@ pub async fn portal_uninstall(
     state: &AppState,
     product_id: String,
 ) -> CommandResult<portal::PortalView> {
+    settle_storage(state).await?;
     let root = portal::root_key()?;
     let host = portal_host(state).await;
     portal::uninstall(&state.pool, &host, &root, &product_id).await?;
@@ -509,6 +525,27 @@ mod tests {
         let refused = storage_move(&state, choice(dir.path().join("mới")), |_| ()).await;
         assert_eq!(refused.unwrap_err().code, "E-STO-014");
         assert_eq!(saved, *state.config.read().await);
+    }
+
+    /// Lần chuyển còn dở thì chặn cài, cập nhật, gỡ và chuyển; dọn được thì chạy tiếp không cần mở lại Hub.
+    #[tokio::test]
+    async fn an_unsettled_move_blocks_installs_until_it_can_be_settled() {
+        let (state, dir) = state().await;
+        let journal = dir.path().join("move-journal.json");
+        std::fs::write(&journal, "hỏng").unwrap();
+        let choice = StorageChoice {
+            root: None,
+            picked: dir.path().join("mới"),
+        };
+        let codes = [
+            portal_install(&state, "x".into()).await.unwrap_err().code,
+            portal_uninstall(&state, "x".into()).await.unwrap_err().code,
+            portal_update_hub(&state).await.unwrap_err().code,
+            storage_preview(&state, choice).await.unwrap_err().code,
+        ];
+        assert!(codes.iter().all(|c| c == "E-STO-016"), "{codes:?}");
+        std::fs::rename(&journal, dir.path().join("để riêng.json")).unwrap();
+        settle_storage(&state).await.unwrap();
     }
 
     #[tokio::test]

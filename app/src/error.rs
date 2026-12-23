@@ -96,9 +96,16 @@ pub enum StorageReason {
     TooLong,
     /// Hỏng giữa chừng, mọi thứ đã về như cũ.
     MoveFailed,
-    /// Hỏng giữa chừng và chưa trả lại hết; lần mở Hub sau làm tiếp.
+    /// Còn dở; lần thử sau hoặc lần mở Hub sau làm tiếp.
     NotRestored,
     Unchanged,
+    /// Còn dở: có tệp mới ở chỗ mà thư mục đã chuyển phải về.
+    Conflict,
+    /// Nhật ký chuyển hỏng hoặc không phải của cấu hình này.
+    BadJournal,
+    CloudFile,
+    /// Đã đổi cài đặt nhưng không thấy bản mới: bản cũ phải được giữ.
+    KeepOld,
 }
 
 impl StorageReason {
@@ -117,6 +124,10 @@ impl StorageReason {
             Self::MoveFailed => "E-STO-012",
             Self::NotRestored => "E-STO-013",
             Self::Unchanged => "E-STO-014",
+            Self::Conflict => "E-STO-015",
+            Self::BadJournal => "E-STO-016",
+            Self::CloudFile => "E-STO-017",
+            Self::KeepOld => "E-STO-018",
         }
     }
 }

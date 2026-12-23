@@ -7,7 +7,7 @@ use crate::{
     },
     error::AppErrorDto,
 };
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Các nguyên âm có dấu (chữ thường, dựng sẵn) theo chữ gốc.
 const FOLD_TABLE: [(char, &str); 6] = [
@@ -79,13 +79,17 @@ pub fn error_message(code: &str) -> String {
         "E-STO-010" => "Có app đang chạy từ thư mục cần chuyển. Hãy đóng nó rồi thử lại.".into(),
         "E-STO-011" => "Đường dẫn mới quá dài với bộ cài và các app. Hãy chọn thư mục gần gốc ổ đĩa hơn.".into(),
         "E-STO-012" => "Có lỗi giữa chừng, có thể do một tệp đang được mở. Thư mục và cài đặt vẫn như cũ. Hãy đóng các app rồi thử lại.".into(),
-        "E-STO-013" => "Lần chuyển thư mục trước chưa dọn xong. Đừng xóa hay sửa các thư mục lưu trữ. Hãy cắm lại ổ đĩa nếu nó đang vắng, rồi mở lại Hub để Hub làm nốt.".into(),
+        "E-STO-013" => "Lần chuyển thư mục trước chưa dọn xong. Đừng xóa hay sửa các thư mục lưu trữ. Hãy đóng các app, cắm lại ổ đĩa nếu nó đang vắng, rồi thử lại.".into(),
         "E-STO-014" => "Thư mục đã ở đúng chỗ này rồi.".into(),
+        "E-STO-015" => "Lần chuyển thư mục trước chưa xong vì có tệp mới ở thư mục dưới đây, và Hub không trộn hai bản. Hãy dời thư mục đó sang nơi khác, đừng xóa, rồi thử lại.".into(),
+        "E-STO-016" => "Không đọc được ghi chép của lần chuyển thư mục trước nên Hub không đoán và không đổi gì. Hãy xem cạnh các thư mục lưu trữ: thư mục có đuôi .psh-moving hay .psh-new có thể là bản duy nhất, đừng xóa. Sau đó đổi tên tệp dưới đây rồi thử lại.".into(),
+        "E-STO-017" => "Tệp này chỉ nằm trên đám mây (như OneDrive). Hãy tải nó về máy rồi thử lại.".into(),
+        "E-STO-018" => "Đã đổi sang thư mục mới nhưng không thấy tệp ở đó, có thể vì ổ đĩa mới vừa bị rút. Hãy giữ nguyên thư mục dưới đây, đó là bản còn lại. Cắm lại ổ đĩa rồi mở lại Hub để Hub làm nốt.".into(),
         _ => format!("Đã có lỗi ({code}). Hãy thử lại."),
     }
 }
 
-/// Câu lỗi khi chuyển thư mục lưu trữ, kèm thư mục, tệp hay app gây ra.
+/// `error_message`, kèm thư mục, tệp hay app gây ra lỗi khi chuyển thư mục lưu trữ.
 pub fn storage_error(e: &AppErrorDto) -> String {
     let item = e
         .details
@@ -96,6 +100,20 @@ pub fn storage_error(e: &AppErrorDto) -> String {
     match item {
         Some(item) => format!("{text}\n\n{item}"),
         None => text,
+    }
+}
+
+/// Tách đường dẫn để phần cuối (chỗ các đường dẫn khác nhau) luôn hiện, phần đầu thì rút gọn được.
+pub fn split_path(path: &Path) -> (String, String) {
+    const LONGEST_TAIL: usize = 60;
+    let full = path.display().to_string();
+    let cut = |parts: usize| {
+        let tail = full.rmatch_indices('\\').nth(parts - 1).map(|(at, _)| at);
+        tail.filter(|&at| full[at..].chars().count() <= LONGEST_TAIL)
+    };
+    match cut(2).or_else(|| cut(1)) {
+        Some(at) => (full[..at].into(), full[at..].into()),
+        None => (full, String::new()),
     }
 }
 
@@ -137,7 +155,7 @@ pub fn leftovers(left: &[PathBuf]) -> Option<String> {
     let paths: Vec<String> = left.iter().map(|p| p.display().to_string()).collect();
     (!paths.is_empty()).then(|| {
         format!(
-            "Bản cũ của thư mục lưu trữ chưa xóa hết. Bạn có thể tự kiểm tra rồi xóa:\n{}",
+            "Các thư mục cũ dưới đây còn tệp mà Hub không xóa. Hãy xem lại, tệp nào không cần thì tự xóa:\n{}",
             paths.join("\n")
         )
     })
@@ -303,6 +321,10 @@ mod tests {
             MoveFailed,
             NotRestored,
             Unchanged,
+            Conflict,
+            BadJournal,
+            CloudFile,
+            KeepOld,
         ];
         for reason in reasons {
             let item = "Sổ Cái.exe".to_string();
@@ -313,6 +335,21 @@ mod tests {
         }
         assert_eq!(leftovers(&[]), None);
         assert!(leftovers(&[r"C:\cũ".into()]).unwrap().ends_with(r"C:\cũ"));
+    }
+
+    #[test]
+    fn a_split_path_keeps_its_end_and_loses_nothing() {
+        for (path, tail) in [
+            (r"D:\x\PortableHub\Apps", r"\PortableHub\Apps"),
+            (r"D:\Apps", r"\Apps"),
+            (r"D:\", r"\"),
+            ("Apps", ""),
+        ] {
+            let (head, end) = split_path(Path::new(path));
+            assert_eq!((head + &end, end.as_str()), (path.to_string(), tail));
+        }
+        let long = format!(r"D:\{}\Apps", "x".repeat(80));
+        assert_eq!(split_path(Path::new(&long)).1, r"\Apps");
     }
 
     #[test]

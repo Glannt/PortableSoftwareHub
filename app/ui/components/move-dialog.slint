@@ -1,6 +1,7 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { DialogButton, DialogPanel } from "dialog.slint";
+import { PathParts, PathText } from "path-text.slint";
 
 // Bước của việc chuyển thư mục lưu trữ. `choosing`: hộp thoại Windows đang mở hoặc đang kiểm tra.
 export enum MoveStage { idle, choosing, confirm, moving, done }
@@ -8,20 +9,9 @@ export enum MoveStage { idle, choosing, confirm, moving, done }
 // Một thư mục trong hộp thoại xác nhận; `to` rỗng: không đổi.
 export struct MoveRow {
     label: string,
-    from: string,
-    to: string,
+    from: PathParts,
+    to: PathParts,
     note: string,
-}
-
-component Path inherits Text {
-    in property <string> name;
-    in property <string> path;
-    text: "\{root.name} \{root.path}";
-    color: Theme.text-muted;
-    font-size: 12px;
-    overflow: elide;
-    accessible-role: AccessibleRole.text;
-    accessible-label: root.text;
 }
 
 // Xác nhận, tiến độ rồi kết quả của việc chuyển thư mục, trong cùng một hộp thoại.
@@ -82,7 +72,7 @@ export component MoveDialog inherits Rectangle {
         DialogPanel {
             width: 640px;
             height: Math.min(self.preferred-height, root.height - 24px);
-            title: root.confirming ? "Chuyển thư mục lưu trữ?" : root.moving ? "Đang chuyển thư mục…" : root.failed ? "Chưa chuyển được" : "Đã chuyển xong";
+            title: root.confirming ? "Chuyển thư mục lưu trữ?" : root.moving ? "Đang chuyển thư mục…" : root.failed ? "Chưa chuyển xong" : "Đã chuyển xong";
 
             if root.confirming: Text {
                 text: root.summary;
@@ -122,14 +112,18 @@ export component MoveDialog inherits Rectangle {
                             }
                         }
 
-                        Path {
-                            name: row.to == "" ? "Ở" : "Từ";
+                        PathText {
+                            prefix: row.to.head == "" ? "Ở " : "Từ ";
                             path: row.from;
+                            color: Theme.text-muted;
+                            font-size: 12px;
                         }
 
-                        if row.to != "": Path {
-                            name: "Đến";
+                        if row.to.head != "": PathText {
+                            prefix: "Đến ";
                             path: row.to;
+                            color: Theme.text-muted;
+                            font-size: 12px;
                         }
                     }
                 }
@@ -171,8 +165,7 @@ export component MoveDialog inherits Rectangle {
                 text: root.result;
                 color: Theme.text;
                 font-size: 13px;
-                // Đường dẫn dài không có dấu cách vẫn phải xuống dòng.
-                wrap: char-wrap;
+                wrap: word-wrap;
                 accessible-role: AccessibleRole.text;
                 accessible-label: self.text;
                 accessible-live-region: assertive;

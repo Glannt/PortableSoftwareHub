@@ -10,7 +10,7 @@ use std::{
     panic::{catch_unwind, AssertUnwindSafe},
     sync::{
         atomic::{AtomicUsize, Ordering},
-        Mutex,
+        Arc, Mutex,
     },
 };
 
@@ -31,12 +31,18 @@ struct Fake {
     free: Option<u64>,
     /// Chạy ngay trước bước có tên này.
     before: Option<(&'static str, Hook)>,
+    /// Chạy ngay trước bước có số thứ tự này.
+    at: Option<(usize, Hook)>,
+    /// Hết chỗ sau khi chép ngần này thứ.
+    full_after: Option<usize>,
 }
 
 impl Machine for Fake {
     fn volume(&self, path: &Path) -> io::Result<Volume> {
         let has = |name: &str| path.components().any(|c| c.as_os_str() == name);
-        if has("Gone") {
+        // `Other` bị đổi tên đi: ổ vừa bị rút.
+        let other = path.ancestors().find(|p| p.ends_with("Other"));
+        if has("Gone") || other.is_some_and(|p| !p.exists()) {
             return Err(io::ErrorKind::NotFound.into());
         }
         Ok(Volume {
@@ -56,6 +62,20 @@ impl Machine for Fake {
         }
         self.names.lock().unwrap().push(name.into());
         let n = self.steps.fetch_add(1, Ordering::SeqCst);
+        if let Some((_, action)) = self.at.as_ref().filter(|(at, _)| *at == n) {
+            action();
+        }
+        let copied = || {
+            self.names
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|n| *n == "copy")
+                .count()
+        };
+        if self.full_after.is_some_and(|full| copied() > full) && name == "copy" {
+            return Err(io::ErrorKind::StorageFull.into());
+        }
         if Some(n) == self.crash_at {
             panic!("mất điện ở bước {n}");
         }
@@ -471,7 +491,7 @@ fn step_count(scenario: &Scenario) -> (usize, usize) {
 fn a_failure_at_any_step_before_the_commit_restores_everything() {
     for scenario in &SCENARIOS {
         let (total, commit) = step_count(scenario);
-        assert!(commit > 2);
+        assert!(commit >= 2);
         for fail_at in 0..total {
             let mut room = prepared(scenario);
             let before = room.snapshot();
@@ -484,8 +504,9 @@ fn a_failure_at_any_step_before_the_commit_restores_everything() {
                 assert_eq!(reason(result), StorageReason::MoveFailed);
                 assert_eq!(room.snapshot(), before, "{scenario:?} bước {fail_at}");
             } else {
-                result.unwrap();
+                assert_eq!(reason(result), StorageReason::NotRestored);
                 room.restart(&Fake::default()).unwrap();
+                assert!(room.config.storage.apps.starts_with(room.at(scenario.2)));
                 room.assert_tidy();
             }
         }
@@ -648,14 +669,15 @@ fn the_old_copy_is_kept_while_the_new_drive_is_missing() {
     let mut room = Room::new();
     let (_, commit) = step_count(&(&[], Some(1), "Other"));
     let pc = Fake {
-        crash_at: Some(commit + 1),
+        // Sau "put in place".
+        crash_at: Some(commit + 2),
         ..Default::default()
     };
     let _ = catch_unwind(AssertUnwindSafe(|| room.go(Some(1), "Other", &pc)));
     fs::rename(room.at("Other"), room.at("rút ra")).unwrap();
     assert_eq!(
         reason(room.restart(&Fake::default())),
-        StorageReason::NotRestored
+        StorageReason::KeepOld
     );
     assert!(room
         .at("home/PortableHub/Downloads.psh-moving/a.zip")
@@ -683,7 +705,7 @@ fn new_files_at_the_old_place_are_never_mixed_with_the_original() {
         for _ in 0..2 {
             assert_eq!(
                 reason(room.restart(&Fake::default())),
-                StorageReason::NotRestored
+                StorageReason::Conflict
             );
             assert_eq!(room.snapshot(), before);
         }
@@ -693,6 +715,320 @@ fn new_files_at_the_old_place_are_never_mixed_with_the_original() {
         assert_eq!(room.read("home/PortableHub/Downloads/a.zip").len(), 15000);
         room.assert_tidy();
     }
+}
+
+/// Mất điện ở mọi bước trước điểm chốt: đường app dùng không bao giờ dẫn tới một bản chưa chốt, nên app
+/// không thể ghi dữ liệu mới vào thứ sẽ bị xóa.
+#[test]
+fn an_app_can_never_write_into_an_uncommitted_copy() {
+    for scenario in &SCENARIOS {
+        let (_, commit) = step_count(scenario);
+        for crash_at in 0..=commit {
+            let mut room = prepared(scenario);
+            let pc = Fake {
+                crash_at: Some(crash_at),
+                ..Default::default()
+            };
+            let _ = catch_unwind(AssertUnwindSafe(|| room.go(scenario.1, scenario.2, &pc)));
+            // App được mở lại trước Hub, theo đường cũ hoặc thẳng ở chỗ mới.
+            let new = format!("{}/PortableHub/Apps", scenario.2);
+            let mut written = false;
+            for apps in ["home/PortableHub/Apps", new.as_str(), "Other/Hai/Apps"] {
+                let file = room.at(&format!("{apps}/Sổ Cái/app.exe"));
+                if !written && file.is_file() {
+                    fs::write(file, "MỚI").unwrap();
+                    written = true;
+                }
+            }
+            room.restart(&Fake::default()).unwrap();
+            let kept = fs::read_to_string(room.config.storage.apps.join("Sổ Cái/app.exe"));
+            let wanted = if written { "MỚI" } else { "app" };
+            assert_eq!(kept.unwrap(), wanted, "{scenario:?} bước {crash_at}");
+        }
+    }
+}
+
+/// Lưu config lỗi đúng lúc có tệp đang mở nên không đổi tên lại được: đường cũ vẫn phải dùng được, và lần
+/// thử sau trả lại hẳn mà không cần mở lại Hub.
+#[test]
+fn the_old_path_still_works_when_the_folder_cannot_be_put_back() {
+    for (place, held) in [
+        ("home/Kho", "home/Kho/Apps.psh-new"),
+        ("Other", "home/PortableHub/Apps.psh-moving"),
+    ] {
+        let scenario: Scenario = (&[], Some(0), place);
+        let mut room = prepared(&scenario);
+        let before = room.snapshot();
+        let open = Arc::new(Mutex::new(None));
+        let (slot, file) = (open.clone(), room.at(&format!("{held}/Sổ Cái/app.exe")));
+        let (_, commit) = step_count(&scenario);
+        let pc = Fake {
+            fail_at: Some(commit),
+            before: Some((
+                "commit",
+                Box::new(move || *slot.lock().unwrap() = Some(fs::File::open(&file).unwrap())),
+            )),
+            ..Default::default()
+        };
+        assert_eq!(
+            reason(room.go(Some(0), place, &pc)),
+            StorageReason::NotRestored
+        );
+        for _ in 0..2 {
+            assert_eq!(room.read("home/PortableHub/Apps/Sổ Cái/app.exe"), "app");
+            assert_eq!(
+                reason(recover(&room.config_path(), &room.config, &Fake::default())),
+                StorageReason::NotRestored
+            );
+        }
+        // App ghi qua đường cũ trong lúc chờ: giữ bản mới.
+        room.write("home/PortableHub/Apps/Sổ Cái/mới.txt", "mới");
+        open.lock().unwrap().take();
+        recover(&room.config_path(), &room.config, &Fake::default()).unwrap();
+        assert_eq!(room.read("home/PortableHub/Apps/Sổ Cái/mới.txt"), "mới");
+        fs::remove_file(room.at("home/PortableHub/Apps/Sổ Cái/mới.txt")).unwrap();
+        assert_eq!(room.snapshot(), before, "{place}");
+    }
+}
+
+/// Nhật ký hỏng, cụt hay của cấu hình khác: không đoán, nêu tên tệp, và đổi tên tệp là dùng tiếp được.
+#[test]
+fn an_unusable_journal_is_named_and_can_be_put_away() {
+    let scenario = &SCENARIOS[1];
+    let (_, commit) = step_count(scenario);
+    let journal_of = |room: &mut Room| {
+        let pc = Fake {
+            crash_at: Some(commit),
+            ..Default::default()
+        };
+        let _ = catch_unwind(AssertUnwindSafe(|| room.go(scenario.1, scenario.2, &pc)));
+        room.read("config/move-journal.json")
+    };
+    let foreign = journal_of(&mut prepared(scenario));
+    let mut room = prepared(scenario);
+    let own = journal_of(&mut room);
+    for text in ["", "{}", "không phải json", &own[..own.len() / 2], &foreign] {
+        room.write("config/move-journal.json", text);
+        let before = room.snapshot();
+        match room.restart(&Fake::default()) {
+            Err(AppError::Storage(e)) => {
+                assert_eq!(e.reason, StorageReason::BadJournal);
+                assert!(e.item.ends_with("move-journal.json"), "{}", e.item);
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(room.snapshot(), before);
+    }
+    fs::rename(
+        room.at("config/move-journal.json"),
+        room.at("config/hỏng.json"),
+    )
+    .unwrap();
+    assert_eq!(
+        room.restart(&Fake::default()).unwrap(),
+        MoveReport::default()
+    );
+}
+
+/// Ổ mới biến mất ở từng bước, không mất điện: bản cũ hoặc về chỗ, hoặc được giữ và nói rõ.
+#[test]
+fn a_drive_lost_at_any_step_never_costs_the_old_copy() {
+    for scenario in [&SCENARIOS[1], &SCENARIOS[2]] {
+        let (total, commit) = step_count(scenario);
+        for lost_at in 0..total {
+            let mut room = prepared(scenario);
+            let old_apps = room.config.storage.apps.clone();
+            let (from, to) = (room.at("Other"), room.at("rút ra"));
+            let pc = Fake {
+                at: Some((lost_at, Box::new(move || fs::rename(&from, &to).unwrap()))),
+                ..Default::default()
+            };
+            let result = room.go(scenario.1, scenario.2, &pc);
+            let at = format!("{scenario:?} bước {lost_at}: {result:?}");
+            let journal = room.at("config/move-journal.json");
+            if lost_at <= commit && room.config.storage.apps == old_apps {
+                assert_eq!(reason(result), StorageReason::MoveFailed, "{at}");
+                assert_eq!(
+                    fs::read_to_string(old_apps.join("Sổ Cái/app.exe")).unwrap(),
+                    "app",
+                    "{at}"
+                );
+                assert!(journal.is_file(), "bản chép dở chưa dọn: {at}");
+            } else if let Err(e) = result {
+                assert_eq!(e.code(), "E-STO-018", "{at}");
+                assert!(journal.is_file());
+            }
+            fs::rename(room.at("rút ra"), room.at("Other")).unwrap();
+            room.restart(&Fake::default()).unwrap();
+            assert_eq!(
+                fs::read_to_string(room.config.storage.apps.join("Sổ Cái/app.exe")).unwrap(),
+                "app",
+                "{at}"
+            );
+            room.assert_tidy();
+        }
+    }
+}
+
+/// Đã trả lại nhưng ổ mới không quay lại: người dùng vẫn chuyển sang chỗ khác được.
+#[test]
+fn a_restored_move_with_a_missing_drive_does_not_block_the_next_one() {
+    let mut room = Room::new();
+    let (from, to) = (room.at("Other"), room.at("rút ra"));
+    let pc = Fake {
+        before: Some((
+            "check copy",
+            Box::new(move || fs::rename(&from, &to).unwrap()),
+        )),
+        ..Default::default()
+    };
+    assert_eq!(
+        reason(room.go(Some(0), "Other", &pc)),
+        StorageReason::MoveFailed
+    );
+    for _ in 0..2 {
+        room.restart(&Fake::default()).unwrap();
+    }
+    room.go(Some(0), "home/Kho", &Fake::default()).unwrap();
+    assert_eq!(room.read("home/PortableHub/Apps/Sổ Cái/app.exe"), "app");
+}
+
+#[test]
+fn a_full_disk_while_copying_is_named_and_undone() {
+    let mut room = Room::new();
+    let before = room.snapshot();
+    let pc = Fake {
+        full_after: Some(4),
+        ..Default::default()
+    };
+    assert_eq!(
+        reason(room.go(None, "Other/Kho", &pc)),
+        StorageReason::NoSpace
+    );
+    assert_eq!(room.snapshot(), before);
+}
+
+#[test]
+fn a_file_written_to_the_old_place_during_the_move_is_reported() {
+    for place in ["home/Kho", "Other"] {
+        let mut room = Room::new();
+        let old = room.at("home/PortableHub/Downloads");
+        let hook = old.clone();
+        let pc = Fake {
+            before: Some((
+                "put in place",
+                Box::new(move || {
+                    fs::create_dir(&hook).unwrap();
+                    fs::write(hook.join("mới.txt"), "mới").unwrap();
+                }),
+            )),
+            ..Default::default()
+        };
+        let report = room.go(Some(1), place, &pc).unwrap();
+        assert_eq!(report.left, [old]);
+        assert_eq!(room.read("home/PortableHub/Downloads/mới.txt"), "mới");
+        assert_eq!(room.read(&format!("{place}/Downloads/a.zip")).len(), 15000);
+    }
+}
+
+/// Sau khi chốt mà Hub tắt, app được cài lại vào chỗ cũ: không trộn, không xóa bên nào.
+#[test]
+fn an_app_reinstalled_at_the_old_place_is_not_mixed() {
+    let mut room = Room::new();
+    let (_, commit) = step_count(&(&[], Some(0), "Other"));
+    let pc = Fake {
+        crash_at: Some(commit + 1),
+        ..Default::default()
+    };
+    let _ = catch_unwind(AssertUnwindSafe(|| room.go(Some(0), "Other", &pc)));
+    room.write("home/PortableHub/Apps/Sổ Cái/app.exe", "cài lại");
+    assert_eq!(
+        reason(room.restart(&Fake::default())),
+        StorageReason::Conflict
+    );
+    assert_eq!(room.read("home/PortableHub/Apps/Sổ Cái/app.exe"), "cài lại");
+    assert_eq!(room.read("Other/Apps/Sổ Cái/app.exe"), "app");
+    fs::rename(room.at("home/PortableHub/Apps"), room.at("home/để riêng")).unwrap();
+    room.restart(&Fake::default()).unwrap();
+    assert_eq!(room.read("home/PortableHub/Apps/Sổ Cái/app.exe"), "app");
+    room.assert_tidy();
+}
+
+/// Người dùng trỏ lại junction trong lúc việc chuyển còn dở.
+#[test]
+fn recovery_keeps_a_link_the_user_re_pointed() {
+    let scenario = &SCENARIOS[2];
+    let (total, _) = step_count(scenario);
+    for crash_at in 0..total {
+        let mut room = prepared(scenario);
+        let link = room.at("home/PortableHub/Apps");
+        let mine = room.at("của tôi");
+        room.make("của tôi");
+        let pc = Fake {
+            crash_at: Some(crash_at),
+            ..Default::default()
+        };
+        let _ = catch_unwind(AssertUnwindSafe(|| room.go(scenario.1, scenario.2, &pc)));
+        disk::set_junction(&link, &mine).unwrap();
+        room.restart(&Fake::default()).unwrap();
+        assert_eq!(disk::link_target(&link).unwrap(), mine, "bước {crash_at}");
+    }
+}
+
+#[test]
+fn logs_moved_twice_before_a_restart_all_arrive() {
+    let mut room = Room::new();
+    room.go(Some(5), "home/Một", &Fake::default()).unwrap();
+    room.go(Some(5), "Other/Hai", &Fake::default()).unwrap();
+    assert!(bring_old_logs(&room.config_path(), &mut room.config).is_empty());
+    assert_eq!(room.read("Other/Hai/Logs/hub.log.2026-12-22"), "hôm qua");
+    assert!(!room.at("home/PortableHub/Logs").exists());
+}
+
+#[test]
+fn hard_links_and_alternate_streams_survive_another_drive() {
+    let mut room = Room::new();
+    let app = room.at("home/PortableHub/Apps/Sổ Cái");
+    room.write("ngoài/chung.txt", "chung");
+    fs::hard_link(room.at("ngoài/chung.txt"), app.join("chung.txt")).unwrap();
+    fs::hard_link(app.join("app.exe"), app.join("app 2.exe")).unwrap();
+    let streams = [
+        ("app.exe:Zone.Identifier", "ZoneId=3"),
+        ("rỗng:ghi chú", "của thư mục"),
+        ("data/chỉ đọc.txt", "ro"),
+    ];
+    for (name, text) in &streams[..2] {
+        fs::write(app.join(name), text).unwrap();
+    }
+    fs::write(room.at("home/PortableHub/Apps:gốc"), "của gốc").unwrap();
+    room.go(Some(0), "Other", &Fake::default()).unwrap();
+    for (name, text) in streams {
+        assert_eq!(room.read(&format!("Other/Apps/Sổ Cái/{name}")), text);
+    }
+    assert_eq!(room.read("Other/Apps:gốc"), "của gốc");
+    for name in ["app.exe", "app 2.exe"] {
+        assert_eq!(room.read(&format!("Other/Apps/Sổ Cái/{name}")), "app");
+    }
+    assert_eq!(room.read("Other/Apps/Sổ Cái/chung.txt"), "chung");
+    assert_eq!(room.read("ngoài/chung.txt"), "chung");
+    room.assert_tidy();
+}
+
+#[test]
+fn a_file_that_is_only_in_the_cloud_is_named_and_refused() {
+    const OFFLINE: u32 = 0x1000;
+    let mut room = Room::new();
+    let file = room.at("home/PortableHub/Downloads/a.zip");
+    disk::set_attributes(&file, OFFLINE).unwrap();
+    let before = room.snapshot();
+    match room.go(None, "Other", &Fake::default()) {
+        Err(AppError::Storage(e)) => {
+            assert_eq!(e.reason, StorageReason::CloudFile);
+            assert_eq!(e.item, file.display().to_string());
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(room.snapshot(), before);
 }
 
 /// Junction do người dùng tạo hoặc sửa lại thì Hub không nhận là của mình.

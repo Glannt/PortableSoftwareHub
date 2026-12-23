@@ -67,8 +67,8 @@ Ví dụ (tham khảo, phải cấu hình được):
 ```
 1. validate: đủ dung lượng, path hợp lệ, không trùng, đích trống, không app nào đang chạy
 2. preview: thư mục cũ, thư mục mới, số tệp, dung lượng → user xác nhận
-3. ghi move-journal.json → đổi tên (cùng ổ) hoặc copy + SHA-256 (khác ổ), giữ nguồn
-4. lưu config.toml (điểm chốt) → cập nhật storage_locations → dọn nguồn
+3. ghi move-journal.json → đổi tên (cùng ổ) hoặc copy + SHA-256 (khác ổ) sang `<đích>.psh-new`, giữ nguồn
+4. lưu config.toml (điểm chốt) → đưa vào chỗ mới, đặt junction → dọn nguồn → cập nhật storage_locations
 ```
 
 Lỗi hoặc mất điện trước bước 4 thì trả lại như cũ; sau bước 4 thì làm nốt.

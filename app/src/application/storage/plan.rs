@@ -1,7 +1,7 @@
 //! Xem trước một lần chuyển: việc sẽ làm với từng thư mục, hoặc lý do từ chối. Không đổi gì trên đĩa,
 //! trừ một thư mục thử quyền ghi được xóa ngay.
 
-use super::{is_log_file, is_real_dir, refuse, APPS, BASE, FOLDERS, LOGS};
+use super::{is_log_file, refuse, APPS, BASE, FOLDERS, LOGS};
 use crate::{
     application::portal::nsis_can_use,
     config::{AppConfig, AppsLink, StorageRoots},
@@ -80,8 +80,6 @@ pub(super) struct RootPlan {
     pub to: PathBuf,
     pub action: Action,
     pub entries: Vec<Entry>,
-    /// Đích là thư mục đã có sẵn.
-    pub to_exists: bool,
 }
 
 impl RootPlan {
@@ -153,6 +151,10 @@ impl MovePlan {
             leaves_link: self.links.iter().any(|l| l.after.is_some()),
             needs_restart: self.roots[LOGS].action != Action::Unchanged,
         }
+    }
+
+    pub(super) fn source(&self) -> StorageRoots {
+        StorageRoots::from_paths(std::array::from_fn(|i| self.roots[i].from.clone()))
     }
 
     pub(super) fn target(&self) -> StorageRoots {
@@ -240,11 +242,9 @@ pub fn plan(
             to: from[i].clone(),
             action: Action::Unchanged,
             entries: Vec::new(),
-            to_exists: false,
         };
         if changed.contains(&i) {
             root.to = to[i].clone();
-            root.to_exists = is_real_dir(&root.to);
             if guarded(&from_real[i]) || shared() || machine.volume(&root.from).is_err() {
                 root.action = Action::Stay;
             } else {
@@ -326,6 +326,9 @@ pub(super) fn scan(root: &Path) -> AppResult<Vec<Entry>> {
             let meta = path.symlink_metadata().map_err(|e| unreadable(&path, e))?;
             if meta.is_symlink() {
                 return Err(refuse(StorageReason::LinkInside, &path));
+            }
+            if disk::is_in_the_cloud(meta.file_attributes()) {
+                return Err(refuse(StorageReason::CloudFile, &path));
             }
             let rel = folder.join(item.file_name());
             if meta.is_dir() {

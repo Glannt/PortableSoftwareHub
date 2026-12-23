@@ -7,9 +7,9 @@ use crate::{
     infrastructure::folder_dialog,
     services::{self, StorageChoice},
     state::AppState,
-    view_model, Admin, AppWindow, MoveRow, MoveStage, Portal, SettingsData, StorageRow,
+    view_model, Admin, AppWindow, MoveRow, MoveStage, PathParts, Portal, SettingsData, StorageRow,
 };
-use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::{
     cell::Cell,
     path::{Path, PathBuf},
@@ -170,7 +170,7 @@ pub fn show_preview(w: &AppWindow, root: Option<usize>, preview: &MovePreview) {
             label: names.row_data(i).unwrap_or_default().label,
             from: shown(&r.from),
             to: if r.action == Action::Unchanged {
-                SharedString::new()
+                PathParts::default()
             } else {
                 shown(&r.to)
             },
@@ -218,6 +218,10 @@ pub fn show_recovery(w: &AppWindow, recovered: AppResult<MoveReport>) {
     w.global::<Portal>().set_error(text.into());
 }
 
-fn shown(path: &Path) -> SharedString {
-    path.display().to_string().into()
+fn shown(path: &Path) -> PathParts {
+    let (head, tail) = view_model::split_path(path);
+    PathParts {
+        head: head.into(),
+        tail: tail.into(),
+    }
 }

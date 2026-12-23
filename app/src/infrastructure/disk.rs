@@ -12,10 +12,13 @@ use std::{
     path::{Path, PathBuf},
 };
 use windows_sys::Win32::{
-    Foundation::INVALID_HANDLE_VALUE,
+    Foundation::{ERROR_HANDLE_EOF, ERROR_INVALID_PARAMETER, INVALID_HANDLE_VALUE},
     Storage::FileSystem::{
-        GetDiskFreeSpaceExW, GetDriveTypeW, GetVolumePathNameW, SetFileAttributesW,
-        FILE_ATTRIBUTE_READONLY, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        FindClose, FindFirstStreamW, FindNextStreamW, FindStreamInfoStandard, GetDiskFreeSpaceExW,
+        GetDriveTypeW, GetVolumePathNameW, SetFileAttributesW, FILE_ATTRIBUTE_OFFLINE,
+        FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
+        FILE_ATTRIBUTE_RECALL_ON_OPEN, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        WIN32_FIND_STREAM_DATA,
     },
     System::{
         Diagnostics::ToolHelp::{
@@ -177,6 +180,52 @@ fn write_mount_point(path: &Path, target: &Path) -> io::Result<()> {
         return Err(io::Error::last_os_error());
     }
     Ok(())
+}
+
+/// Tệp giữ chỗ của OneDrive và tương tự: nội dung chưa có trên máy, đọc là tải về.
+pub fn is_in_the_cloud(attributes: u32) -> bool {
+    attributes
+        & (FILE_ATTRIBUTE_OFFLINE
+            | FILE_ATTRIBUTE_RECALL_ON_OPEN
+            | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS)
+        != 0
+}
+
+/// Các luồng phụ (alternate data stream) của tệp hay thư mục, dạng `:tên:$DATA`, đã xếp thứ tự. Ổ không có
+/// luồng phụ (FAT) thì rỗng.
+pub fn streams(path: &Path) -> io::Result<Vec<OsString>> {
+    let real = wide(path.canonicalize()?.as_os_str());
+    let mut names = Vec::new();
+    let mut data = WIN32_FIND_STREAM_DATA::default();
+    let into = (&raw mut data).cast();
+    // SAFETY: chuỗi kết thúc bằng NUL, `data` đúng kiểu của FindStreamInfoStandard và sống qua mọi lời gọi;
+    // handle chỉ dùng khi hợp lệ và được đóng đúng một lần.
+    let error = unsafe {
+        let find = FindFirstStreamW(real.as_ptr(), FindStreamInfoStandard, into, 0);
+        if find == INVALID_HANDLE_VALUE {
+            io::Error::last_os_error()
+        } else {
+            loop {
+                names.push(from_wide(
+                    &(*into.cast::<WIN32_FIND_STREAM_DATA>()).cStreamName,
+                ));
+                if FindNextStreamW(find, into) == 0 {
+                    break;
+                }
+            }
+            let error = io::Error::last_os_error();
+            FindClose(find);
+            error
+        }
+    };
+    let end = [ERROR_HANDLE_EOF, ERROR_INVALID_PARAMETER].map(|code| Some(code as i32));
+    if !end.contains(&error.raw_os_error()) {
+        return Err(error);
+    }
+    // Nội dung chính của tệp.
+    names.retain(|name| name != "::$DATA");
+    names.sort();
+    Ok(names)
 }
 
 /// Đặt thuộc tính (chỉ đọc, ẩn, ...) của tệp hay thư mục đang có.
